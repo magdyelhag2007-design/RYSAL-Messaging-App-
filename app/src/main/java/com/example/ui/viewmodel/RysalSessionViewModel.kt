@@ -372,11 +372,21 @@ class RysalSessionViewModel(
         viewModelScope.launch { repo.updateTyping(convId, typing) }
     }
 
-    fun updateProfile(displayName: String, bio: String, username: String, avatarInline: String? = null) {
+    fun updateProfile(
+        displayName: String,
+        bio: String,
+        username: String,
+        avatarInline: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repo.updateProfile(displayName, bio, username, avatarInline)
-                .onSuccess { notify("تم تحديث الملف الشخصي") }
-                .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّر التحديث")) }
+            val result = repo.updateProfile(displayName, bio, username, avatarInline)
+            result.onSuccess {
+                notify("تم تحديث الملف الشخصي")
+            }.onFailure {
+                notify(extractFirestoreErrorMessage(it, "تعذّر التحديث"))
+            }
+            onComplete(result.isSuccess)
         }
     }
 

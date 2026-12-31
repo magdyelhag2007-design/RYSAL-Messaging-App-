@@ -49,3 +49,10 @@ firestore-debug.log
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Node.js test dependencies
+node_modules/
+
+# Temporary profile-edit backups
+RYSAL_*_BACKUP_*/
+firestore.rules.pre_username_patch

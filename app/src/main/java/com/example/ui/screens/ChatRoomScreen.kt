@@ -70,6 +70,8 @@ import androidx.compose.material.icons.rounded.Forward
 import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -192,7 +194,9 @@ fun ChatRoomScreen(
     peerDir: PeerDirectoryState = PeerDirectoryState(),
     prefs: AppPreferences = AppPreferences(),
     onSetChatMuteUntil: ((Long?) -> Unit)? = null,
-    onSetChatToneUri: ((String?) -> Unit)? = null
+    onSetChatToneUri: ((String?) -> Unit)? = null,
+    isChatLocked: Boolean = false,
+    onSetChatLocked: ((Boolean) -> Unit)? = null
 ) {
     var selectedMessageIds by remember { mutableStateOf(setOf<String>()) }
     val selectionMode = selectedMessageIds.isNotEmpty()
@@ -712,6 +716,28 @@ fun ChatRoomScreen(
                                     leadingIcon = { Icon(Icons.Rounded.Info, null, tint = rysal.accent) },
                                     text = { Text(if (strings.isArabic) "معلومات المحادثة" else "Chat info") },
                                     onClick = { showMoreMenu = false; showInfoSheet = true }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isChatLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                            null,
+                                            tint = rysal.accent
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            if (isChatLocked) {
+                                                if (strings.isArabic) "إلغاء قفل المحادثة" else "Unlock chat"
+                                            } else {
+                                                if (strings.isArabic) "قفل المحادثة برمز PIN" else "Lock chat with PIN"
+                                            }
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onSetChatLocked?.invoke(!isChatLocked)
+                                    }
                                 )
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.PushPin, null, tint = rysal.accent) },

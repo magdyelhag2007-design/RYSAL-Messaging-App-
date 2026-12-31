@@ -6,6 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -109,7 +112,7 @@ fun SettingsScreen(
     sessions: List<UserSession>,
     activeReleases: List<AppRelease>,
     currentVersionCode: Long,
-    onUpdateProfile: (displayName: String, bio: String, avatarInline: String?) -> Unit,
+    onUpdateProfile: (displayName: String, bio: String, username: String, avatarInline: String?, onComplete: (Boolean) -> Unit) -> Unit,
     onUpdatePrivacy: (PrivacyLevel, PrivacyLevel, PrivacyLevel) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
     onChangeLanguage: (String) -> Unit,
@@ -459,8 +462,12 @@ fun SettingsScreen(
     if (showEditProfile) {
         var name by remember { mutableStateOf(me.displayName) }
         var bio by remember { mutableStateOf(me.bio) }
+        var username by remember { mutableStateOf(me.username) }
         var avatar by remember { mutableStateOf<String?>(null) }
         var avatarError by remember { mutableStateOf<String?>(null) }
+        var usernameError by remember { mutableStateOf<String?>(null) }
+        var isSaving by remember { mutableStateOf(false) }
+
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 val compressed = MediaHelper.compressAvatarToBase64(context, uri)
@@ -472,17 +479,63 @@ fun SettingsScreen(
                 }
             }
         }
+
         AlertDialog(
-            onDismissRequest = { showEditProfile = false },
+            onDismissRequest = { if (!isSaving) showEditProfile = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(if (strings.isArabic) "تعديل الملف الشخصي" else "Edit Profile", color = rysal.accentStrong, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("الاسم الظاهر") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bio, onValueChange = { bio = it.take(200) }, label = { Text("النبذة التعريفية") }, maxLines = 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(60) },
+                        label = { Text("الاسم الظاهر") },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "تعديل اسم المستخدم",
+                        color = rysal.accentStrong,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = "@$username",
+                        onValueChange = {
+                            username = it.trimStart().removePrefix("@").lowercase()
+                                .filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }
+                                .take(24)
+                            usernameError = null
+                        },
+                        label = { Text("اسم المستخدم (@username)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = usernameError != null
+                    )
+                    Text(
+                        text = usernameError ?: "من 3 إلى 24 حرفًا: إنجليزي صغير أو أرقام أو _",
+                        color = if (usernameError != null) CrimsonDanger else rysal.bubbleMeta,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { bio = it.take(200) },
+                        label = { Text("النبذة التعريفية") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedButton(
                         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        enabled = !isSaving,
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(if (avatar != null) "تم اختيار صورة جديدة ✓" else "تغيير الصورة الشخصية", color = rysal.accentStrong)
@@ -493,12 +546,39 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onUpdateProfile(name, bio, avatar)
-                    showEditProfile = false
-                }) { Text(strings.save, color = rysal.accentStrong, fontWeight = FontWeight.Bold) }
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        val cleanUsername = username.trim().removePrefix("@").lowercase()
+                        if (!cleanUsername.matches(Regex("^[a-z0-9_]{3,24}$"))) {
+                            usernameError = "اسم المستخدم يجب أن يكون من 3 إلى 24 حرفًا إنجليزيًا صغيرًا أو أرقام أو _"
+                            return@TextButton
+                        }
+                        if (name.isBlank()) {
+                            usernameError = "الاسم الظاهر مطلوب"
+                            return@TextButton
+                        }
+
+                        isSaving = true
+                        onUpdateProfile(name, bio, cleanUsername, avatar) { success ->
+                            isSaving = false
+                            if (success) showEditProfile = false
+                        }
+                    }
+                ) {
+                    Text(
+                        if (isSaving) "جارٍ الحفظ..." else strings.save,
+                        color = rysal.accentStrong,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             },
-            dismissButton = { TextButton(onClick = { showEditProfile = false }) { Text(strings.cancel) } }
+            dismissButton = {
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = { showEditProfile = false }
+                ) { Text(strings.cancel) }
+            }
         )
     }
 

@@ -100,7 +100,13 @@ fun formatLastSeenLabel(
     val seenCal = Calendar.getInstance().apply { timeInMillis = packet.lastSeenMs }
     val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
     val timeLocale = if (isArabic) Locale("ar") else Locale.getDefault()
-    val timeFmt = SimpleDateFormat("hh:mm a", timeLocale).format(Date(packet.lastSeenMs))
+    val timeFmt = if (isArabic) {
+        val rawTime = SimpleDateFormat("hh:mm", timeLocale).format(Date(packet.lastSeenMs))
+        val period = if (seenCal.get(Calendar.HOUR_OF_DAY) < 12) "صباحًا" else "مساءً"
+        "$rawTime $period"
+    } else {
+        SimpleDateFormat("hh:mm a", timeLocale).format(Date(packet.lastSeenMs))
+    }
 
     val sameYear = seenCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR)
     val sameDay = sameYear && seenCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)

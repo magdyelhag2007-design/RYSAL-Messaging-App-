@@ -256,30 +256,117 @@ class RysalRepository(
     ): Result<Unit> {
         val trimmedName = displayName.trim().take(60)
         val trimmedBio = bio.trim().take(200)
-        if (trimmedName.isBlank()) return Result.failure(IllegalArgumentException("الاسم مطلوب"))
+
+        if (trimmedName.isBlank()) {
+            return Result.failure(IllegalArgumentException("الاسم مطلوب"))
+        }
+        if (!isValidUsernameFormat(username)) {
+            return Result.failure(IllegalArgumentException("اسم المستخدم يجب أن يكون 3-24 حرفًا إنجليزيًا صغيرًا أو أرقام أو _"))
+        }
+        val newUsername = normalizeUsername(username)
+
         if (avatarInline != null && avatarInline.length > 120_000) {
             return Result.failure(IllegalArgumentException("حجم الصورة أكبر من الحد المسموح بعد الضغط"))
         }
+
         return try {
             val uid = requireUid()
-            val payload = mutableMapOf<String, Any>(
-                "displayName" to trimmedName,
-                "bio" to trimmedBio,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (avatarInline != null) {
-                payload["avatarInline"] = avatarInline
-            }
-            db.collection("users").document(uid).update(payload).await()
-            val indexPayload = mutableMapOf<String, Any>(
-                "displayName" to trimmedName,
-                "bio" to trimmedBio,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (avatarInline != null) {
-                indexPayload["avatarInline"] = avatarInline
-            }
-            db.collection("usernames").document(normalizeUsername(username)).update(indexPayload).await()
+            val userRef = db.collection("users").document(uid)
+            val lockRef = db.collection("system").document("owner_lock")
+            val usernames = db.collection("usernames")
+
+            db.runTransaction { transaction ->
+                val userSnapshot = transaction.get(userRef)
+                val lockSnapshot = transaction.get(lockRef)
+
+                if (!userSnapshot.exists() || userSnapshot.getString("uid") != uid) {
+                    throw IllegalStateException("تعذر العثور على ملفك الشخصي")
+                }
+
+                val oldUsername = normalizeUsername(userSnapshot.getString("username").orEmpty())
+                if (!isValidUsernameFormat(oldUsername)) {
+                    throw IllegalStateException("اسم المستخدم الحالي غير صالح؛ يرجى التواصل مع الدعم")
+                }
+
+                val oldIndexRef = usernames.document(oldUsername)
+                val newIndexRef = usernames.document(newUsername)
+                val oldIndexSnapshot = transaction.get(oldIndexRef)
+                val newIndexSnapshot = if (newUsername == oldUsername) {
+                    oldIndexSnapshot
+                } else {
+                    transaction.get(newIndexRef)
+                }
+
+                if (!oldIndexSnapshot.exists() || oldIndexSnapshot.getString("uid") != uid) {
+                    throw IllegalStateException("تعذر التحقق من حجز اسم المستخدم الحالي")
+                }
+                if (newUsername != oldUsername && newIndexSnapshot.exists()) {
+                    throw IllegalStateException("اسم المستخدم محجوز بالفعل، اختر اسمًا آخر")
+                }
+
+                val now = FieldValue.serverTimestamp()
+
+                val profilePayload = mutableMapOf<String, Any>(
+                    "username" to newUsername,
+                    "displayName" to trimmedName,
+                    "bio" to trimmedBio,
+                    "updatedAt" to now
+                )
+                if (avatarInline != null) {
+                    profilePayload["avatarInline"] = avatarInline
+                }
+
+                val indexPayload = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "username" to newUsername,
+                    "displayName" to trimmedName,
+                    "bio" to trimmedBio,
+                    "createdAt" to (
+                        oldIndexSnapshot.get("createdAt")
+                            ?: userSnapshot.get("createdAt")
+                            ?: FieldValue.serverTimestamp()
+                    ),
+                    "updatedAt" to now
+                )
+
+                val preservedAvatar = avatarInline
+                    ?: userSnapshot.get("avatarInline")
+                    ?: oldIndexSnapshot.get("avatarInline")
+
+                if (preservedAvatar != null) {
+                    indexPayload["avatarInline"] = preservedAvatar
+                }
+
+                transaction.update(userRef, profilePayload)
+
+                if (newUsername == oldUsername) {
+                    val indexUpdate = mutableMapOf<String, Any>(
+                        "displayName" to trimmedName,
+                        "bio" to trimmedBio,
+                        "updatedAt" to now
+                    )
+                    if (avatarInline != null) {
+                        indexUpdate["avatarInline"] = avatarInline
+                    }
+                    transaction.update(oldIndexRef, indexUpdate)
+                } else {
+                    transaction.set(newIndexRef, indexPayload)
+                    transaction.delete(oldIndexRef)
+
+                    if (lockSnapshot.exists() && lockSnapshot.getString("ownerUid") == uid) {
+                        transaction.update(
+                            lockRef,
+                            mapOf(
+                                "ownerUsername" to newUsername,
+                                "updatedAt" to now
+                            )
+                        )
+                    }
+                }
+
+                Unit
+            }.await()
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

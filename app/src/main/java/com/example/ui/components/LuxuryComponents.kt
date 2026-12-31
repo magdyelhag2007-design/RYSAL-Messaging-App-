@@ -458,7 +458,7 @@ fun OwnerBadgeChip(label: String) {
 
 fun formatTimeShort(date: Date?): String {
     if (date == null) return ""
-    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
+    return SimpleDateFormat(if (Locale.getDefault().language == "ar") "hh:mm a" else "hh:mm a", Locale.getDefault()).format(date)
 }
 
 fun formatDateTimeFull(date: Date?): String {

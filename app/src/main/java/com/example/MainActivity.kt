@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.ui.screens.ChatPinGateScreen
+import com.example.ui.screens.ChatPinSetupDialog
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -327,6 +330,8 @@ private fun AuthenticatedRysalApp(
             val searchMessage by vm.searchMessage.collectAsStateWithLifecycle()
 
             var activeConversation by remember { mutableStateOf<Conversation?>(null) }
+            var unlockedChatIds by remember(me.uid) { mutableStateOf<Set<String>>(emptySet()) }
+            var pinSetupConversationId by remember { mutableStateOf<String?>(null) }
             var showOwnerPanel by remember { mutableStateOf(false) }
             LaunchedEffect(isVerifiedOwner) {
                 if (!isVerifiedOwner && showOwnerPanel) showOwnerPanel = false
@@ -598,7 +603,22 @@ private fun AuthenticatedRysalApp(
                         } else null
                     }
                     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { _ ->
-                        ChatRoomScreen(
+                        if (currentConv.id in prefs.chatLockedIds && currentConv.id !in unlockedChatIds) {
+                            ChatPinGateScreen(
+                                isArabic = prefs.language == "ar",
+                                onBack = { activeConversation = null },
+                                onSubmitPin = { enteredPin ->
+                                    scope.launch {
+                                        if (app.preferencesManager.verifyChatPin(enteredPin)) {
+                                            unlockedChatIds = unlockedChatIds + currentConv.id
+                                        } else {
+                                            vm.notify(if (prefs.language == "ar") "رمز PIN غير صحيح" else "Incorrect PIN")
+                                        }
+                                    }
+                                }
+                            )
+                        } else {
+                            ChatRoomScreen(
                             vm = vm,
                             me = me,
                             conversation = currentConv,
@@ -618,8 +638,34 @@ private fun AuthenticatedRysalApp(
                             },
                             onSetChatToneUri = { toneUri ->
                                 scope.launch { app.preferencesManager.setChatToneUri(currentConv.id, toneUri) }
+                            },
+                            isChatLocked = currentConv.id in prefs.chatLockedIds,
+                            onSetChatLocked = { locked ->
+                                if (locked && !prefs.chatPinConfigured) {
+                                    pinSetupConversationId = currentConv.id
+                                } else {
+                                    scope.launch {
+                                        app.preferencesManager.setChatLocked(currentConv.id, locked)
+                                        unlockedChatIds = if (locked) unlockedChatIds + currentConv.id else unlockedChatIds - currentConv.id
+                                    }
+                                }
                             }
                         )
+                        }
+                        if (pinSetupConversationId == currentConv.id) {
+                            ChatPinSetupDialog(
+                                isArabic = prefs.language == "ar",
+                                onDismiss = { pinSetupConversationId = null },
+                                onSave = { newPin ->
+                                    scope.launch {
+                                        app.preferencesManager.setChatPin(newPin)
+                                        app.preferencesManager.setChatLocked(currentConv.id, true)
+                                        unlockedChatIds = unlockedChatIds + currentConv.id
+                                        pinSetupConversationId = null
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -790,7 +836,7 @@ private fun AuthenticatedRysalApp(
                                                                         sessions = sessions,
                                                                         activeReleases = releases,
                                                                         currentVersionCode = vm.appVersionCode,
-                                                                        onUpdateProfile = { n, b, av -> vm.updateProfile(n, b, me.username, av) },
+                                                                        onUpdateProfile = { n, b, u, av, done -> vm.updateProfile(n, b, u, av, done) },
                                                                         onUpdatePrivacy = { l, p, s -> vm.updatePrivacy(l, p, s) },
                                                                         onChangeTheme = onSetTheme,
                                                                         onChangeLanguage = onSetLanguage,

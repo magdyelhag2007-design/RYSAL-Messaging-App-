@@ -28,6 +28,29 @@ service cloud.firestore {
       return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]+$');
     }
 
+    function userProfilePath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+    function usernameIndexPath(username) {
+      return /databases/$(database)/documents/usernames/$(username);
+    }
+    function profileAfterHasUsername(uid, username) {
+      return existsAfter(userProfilePath(uid)) &&
+        getAfter(userProfilePath(uid)).data.uid == uid &&
+        getAfter(userProfilePath(uid)).data.username == username;
+    }
+    function usernameIndexAfterBelongsTo(uid, username) {
+      return existsAfter(usernameIndexPath(username)) &&
+        getAfter(usernameIndexPath(username)).data.uid == uid &&
+        getAfter(usernameIndexPath(username)).data.username == username;
+    }
+    function oldUsernameIndexRemoved(uid, username) {
+      return exists(usernameIndexPath(username)) &&
+        get(usernameIndexPath(username)).data.uid == uid &&
+        !existsAfter(usernameIndexPath(username));
+    }
+
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -323,6 +346,13 @@ service cloud.firestore {
       allow update: if isOwner() &&
         isValidOwnerLock(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
+    (
+      incoming().ownerUsername == existing().ownerUsername ||
+      (
+        profileAfterHasUsername(request.auth.uid, incoming().ownerUsername) &&
+        usernameIndexAfterBelongsTo(request.auth.uid, incoming().ownerUsername)
+      )
+    ) &&
         incoming().establishedAt == existing().establishedAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerUsername', 'registrationOpen', 'updatedAt']);
       allow delete: if false;
@@ -366,7 +396,17 @@ service cloud.firestore {
         (
           (!ownerLockExists() && isDesignatedOwnerEmail()) ||
           (ownerLockExists() && get(ownerLockPath()).data.registrationOpen == true) ||
-          isOwner()
+          isOwner() ||
+        (
+          exists(userProfilePath(request.auth.uid)) &&
+          get(userProfilePath(request.auth.uid)).data.username is string &&
+          get(userProfilePath(request.auth.uid)).data.username != usernameLower &&
+          profileAfterHasUsername(request.auth.uid, usernameLower) &&
+          oldUsernameIndexRemoved(
+            request.auth.uid,
+            get(userProfilePath(request.auth.uid)).data.username
+          )
+        )
         );
       allow update: if isSignedIn() &&
         isValidUsername(usernameLower) &&
@@ -376,7 +416,21 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         isValidUsernameIndex(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarInline', 'updatedAt']);
-      allow delete: if isSignedIn() && (existing().uid == request.auth.uid || isOwner());
+      allow delete: if isSignedIn() &&
+      (
+        isOwner() ||
+        (
+          existing().uid == request.auth.uid &&
+          existsAfter(userProfilePath(request.auth.uid)) &&
+          getAfter(userProfilePath(request.auth.uid)).data.uid == request.auth.uid &&
+          getAfter(userProfilePath(request.auth.uid)).data.username is string &&
+          getAfter(userProfilePath(request.auth.uid)).data.username != usernameLower &&
+          usernameIndexAfterBelongsTo(
+            request.auth.uid,
+            getAfter(userProfilePath(request.auth.uid)).data.username
+          )
+        )
+      );
     }
 
     // 6. USERS: Multi-user isolation + strict server-verified OWNER lock
@@ -399,6 +453,13 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().role == existing().role &&
         incoming().createdAt == existing().createdAt &&
+    (
+      incoming().username == existing().username ||
+      (
+        usernameIndexAfterBelongsTo(userId, incoming().username) &&
+        oldUsernameIndexRemoved(userId, existing().username)
+      )
+    ) &&
         (
           (isOwnerOf(userId) &&
             incoming().accountStatus == existing().accountStatus &&

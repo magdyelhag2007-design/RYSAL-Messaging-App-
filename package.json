@@ -1,0 +1,27 @@
+{
+  "name": "rysal-messaging-app",
+  "version": "1.0.0",
+  "description": "تطبيق مراسلة فوري أصلي لنظام Android مبني بـ **Kotlin + Jetpack Compose + Material 3 + Room + DataStore + Firebase Auth/Firestore + WebRTC**، بتصميم أخضر وأبيض مع الوضع الداكن، ودعم كامل للعربية (`RTL`) والإنجليزية.",
+  "main": "firestore.test.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:firestore": "node --test firestore.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/magdyelhag2007-design/RYSAL-Messaging-App-.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/magdyelhag2007-design/RYSAL-Messaging-App-/issues"
+  },
+  "homepage": "https://github.com/magdyelhag2007-design/RYSAL-Messaging-App-#readme",
+  "private": "true",
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1"
+  }
+}
