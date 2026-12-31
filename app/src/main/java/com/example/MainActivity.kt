@@ -623,10 +623,6 @@ private fun AuthenticatedRysalApp(
                         )
                         }
                                 }
-                            )
-                        }
-                    }
-                }
                 else -> {
                                             val navItems = listOf(
                                                 QuadNav(strings.tabChats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
