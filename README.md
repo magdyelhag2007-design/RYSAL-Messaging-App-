@@ -59,9 +59,9 @@ export KEY_PASSWORD=...
 ---
 
 ## 5. الأمان والخصوصية في المستودع
-- تم تحديث `.gitignore` لاستبعاد جميع المفاتيح الخاصة والملفات الحساسة (`*.jks`, `*.keystore*`, `debug.keystore.base64`, `.env`, `*.apk`, `*.zip`, `local.properties`, `service-account*.json`) مع السماح الصريح بـ `!app/google-services.json`.
-- **لا توجد أي أسرار أو كلمات مرور أو مفاتيح توقيع خاصة** داخل ملفات الكود أو الحزمة.
-- ملف `app/google-services.json` يحتوي فقط على إعدادات عميل Android القياسية (وليس مفتاح حساب خدمة)، وهو لازم لتوليد `default_web_client_id` تلقائيًا عبر Google Services Plugin.
+- تم تحديث `.gitignore` لاستبعاد جميع المفاتيح الخاصة والملفات الحساسة (`*.jks`, `*.keystore*`, `debug.keystore.base64`, `.env`, `*.apk`, `*.zip`, `local.properties`, `service-account*.json`, `app/google-services.json`).
+- **لا توجد أي أسرار أو كلمات مرور أو مفاتيح توقيع خاصة** داخل ملفات الكود أو المستودع.
+- يُحفظ `app/google-services.json` محليًا لبناء Android Studio فقط، ويُستعاد تلقائيًا داخل GitHub Actions من Secret باسم **`GOOGLE_SERVICES_JSON`** لتوليد `default_web_client_id`.
 - راجع ملف `.env.example` لإعداد متغيرات خادم TURN الاختيارية عبر Secrets أو متغيرات البيئة.
 - راجع `CHANGELOG.md` لقائمة التعديلات والإصلاحات في `v2.2.0`.
 

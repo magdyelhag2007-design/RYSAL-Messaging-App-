@@ -30,7 +30,7 @@ debug.keystore.base64
 *.pfx
 service-account*.json
 *-adminsdk-*.json
-!app/google-services.json
+app/google-services.json
 
 # Generated artifacts, APKs, archives & temporary logs
 *.apk
