@@ -193,14 +193,14 @@ class RysalWebRtcSignalingTest {
 
         // Sole owner is ALWAYS original owner AND permanently verified (even without being in verifiedUids)
         assertTrue(dir.isOriginalOwner("owner_magdy_uid"))
-        assertTrue(dir.isOriginalOwner("other", "@Magdy"))
+        assertFalse(dir.isOriginalOwner("other", "@Magdy"))
         assertTrue(dir.isVerified("owner_magdy_uid"))
         assertEquals("BASE64_OWNER", dir.avatarFor("owner_magdy_uid"))
 
         // Granted VIP user is verified (NOT original owner) and avatar falls back by username
         assertFalse(dir.isOriginalOwner("vip_uid", "vip_user"))
         assertTrue(dir.isVerified("vip_uid"))
-        assertTrue(dir.isVerified(null, "@VIP_USER"))
+        assertFalse(dir.isVerified(null, "@VIP_USER"))
         assertEquals("BASE64_VIP", dir.avatarFor("unknown_uid", "vip_user"))
 
         // Regular user is neither original owner nor verified
