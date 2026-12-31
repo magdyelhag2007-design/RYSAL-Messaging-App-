@@ -1,0 +1,51 @@
+RYSAL (ريسال) — CORRECTED FINAL BUILD & VERIFICATION REPORT
+============================================================
+Date (UTC/Local): 2026-12-27
+Package Name / applicationId: com.aistudio.rysal.mkrxqp
+namespace: com.example
+versionCode: 2
+versionName: 2.1.0
+Firebase Project ID: gen-lang-client-0704448319
+Firestore Named DB ID: ai-studio-android-rysal-e12ce9a5-614f-4189-9a5d-57f6136439cc
+Owner Email Lock: magdyelhaag2@gmail.com (registrationOpen = false)
+
+APK DETAILS
+-----------
+File: apk/app-debug.apk
+Size: 74496089 bytes
+SHA-256: 4b506b090d3006e243db8f55045475616f6011dbb33c2775acb1fbdb28ecdc16
+
+ROOT CAUSES FIXED AFTER USER SCREENSHOT
+---------------------------------------
+1. Old installed APK had versionCode=1 (unchanged across earlier builds), and an old stale RYSAL_Delivery_Package.zip existed alongside RYSAL_FINAL.zip. Bumped to versionCode=2, versionName=2.1.0.
+2. app/src/main/res/drawable/img_owner_banner.jpg was still the old black-and-gold image -> replaced with new emerald teal geometric banner (zero gold).
+3. app/src/main/res/values/themes.xml still had black windowBackground (#0A0A0D) -> changed to #008069.
+4. app/src/main/res/values/colors.xml still had default purple template tokens -> replaced with RYSAL green/white/dark tokens.
+5. RysalModels.kt Story.bgColorHex default was #1A1508 -> changed to #0B2E26.
+6. ContactsScreen.kt impersonation cards used yellow/amber -> replaced with theme-aware teal-green tokens.
+7. CallScreenOverlay.kt had leftover amber/yellow network indicator hexes (0xFFFFE082, 0xFFFFB74D, 0xFFFFC107) -> replaced with calm teal/blue tokens.
+8. mipmap-*/ic_launcher_round.png had white square corners clipped on circle mask -> rebuilt all 5 densities scaled to 82% centered on #008069.
+9. OwnerAdminDashboardScreen.kt upgraded to WhatsApp green hero + v2.1.0 badge + OwnerHeroStatPill KPI strip; visual screenshot inspection caught clipped labels in fixed 186.dp box -> fixed to wrap content naturally with matchParentSize() background layers and re-verified visually.
+10. MainActivity.kt status bar inset painted #008069 (light) / #1F2C34 (dark); Theme.kt enforces white status bar icons over colored headers.
+
+TEST RESULTS
+------------
+- Gradle :app:testDebugUnitTest :app:assembleDebug -> BUILD SUCCESSFUL
+- Total JVM/Robolectric tests: 43/43 PASSED (0 failures, 0 errors)
+  * ExampleRobolectricTest: 1/1
+  * ExampleUnitTest: 1/1
+  * RysalPhase2Test: 7/7
+  * RysalPresenceAndReceiptsTest: 6/6
+  * RysalRobolectricTest: 10/10
+  * RysalScreenshotTest: 6/6 (renders real Compose screens via Robolectric Native Graphics)
+  * RysalUnitTest: 4/4
+  * RysalWebRtcSignalingTest: 8/8
+- Firestore rules emulator tests (verified prior pass, unchanged rules): 23/23 PASSED
+
+HONEST DISCLOSURE ON SCREENSHOTS & ENVIRONMENT
+----------------------------------------------
+- The 6 PNG files in screenshots/ (01..06_*.png) are NOT AI-generated images and NOT mockups.
+- They are REAL Jetpack Compose UI screens rendered from the actual production composables (ChatsListScreen, OwnerAdminDashboardContent, SettingsScreen, ContactsScreen) using Robolectric 4.16.1 Native Graphics (@GraphicsMode.Mode.NATIVE, SDK 36, 412x915dp xxhdpi) inside the cloud JVM test runner, because this cloud container has NO Android Emulator and NO ADB.
+- They use static in-memory sample preview objects for display (no live Firebase/Google Sign-In connection in JVM tests) and LocalInspectionMode=true so AsyncImage resolves R.drawable.img_owner_banner synchronously via painterResource.
+- Live two-device testing (real Android phones, Google Sign-In, live Firestore sync, WebRTC audio/video over NAT/TURN, push notifications, launcher icon appearance in specific OEM launchers) was NOT performed in this container and requires testing on real physical devices.
+- Before installing v2.1.0 (versionCode=2), uninstall the old black-and-gold versionCode=1 APK if needed or update cleanly and verify version 2.1.0 in Settings / Owner Dashboard.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.RysalWebRtcSignalingTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-28T01:38:35.994Z" hostname="localhost" time="0.426">
+  <properties/>
+  <testcase name="signalPacket_fromJson_handlesMalformedAndMissingFieldsSafely" classname="com.example.RysalWebRtcSignalingTest" time="0.104"/>
+  <testcase name="signalFreshnessWithServerTs_handlesClockDriftBetweenPhones" classname="com.example.RysalWebRtcSignalingTest" time="0.05"/>
+  <testcase name="allSevenSignalKinds_roundTripJsonFaithfully" classname="com.example.RysalWebRtcSignalingTest" time="0.05"/>
+  <testcase name="signalFreshness_acceptsRecentAndRejectsStaleOrFarFuture" classname="com.example.RysalWebRtcSignalingTest" time="0.057"/>
+  <testcase name="isRtcSignalMessage_filtersOnlyWebRtcSignalingDocs" classname="com.example.RysalWebRtcSignalingTest" time="0.042"/>
+  <testcase name="iceConfig_defaultsToStunOnlyAndParsesValidTurnRelay" classname="com.example.RysalWebRtcSignalingTest" time="0.042"/>
+  <testcase name="iceRestartFlag_roundTripsJsonProperly" classname="com.example.RysalWebRtcSignalingTest" time="0.039"/>
+  <testcase name="peerDirectoryState_resolvesOwnerVerificationAndAvatarsAccurately" classname="com.example.RysalWebRtcSignalingTest" time="0.034"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

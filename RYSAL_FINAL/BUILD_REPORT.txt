@@ -1,0 +1,120 @@
+================================================================
+RYSAL (ريسال) — Phase 1 + Phase 2 Final Build & Verification Report
+================================================================
+App ID (unchanged): com.aistudio.rysal.mkrxqp
+Namespace (unchanged): com.example
+Firebase Project (unchanged): gen-lang-client-0704448319
+Firestore DB ID (unchanged): ai-studio-android-rysal-e12ce9a5-614f-4189-9a5d-57f6136439cc
+Sole OWNER verified email (unchanged): magdyelhaag2@gmail.com
+Public registration (unchanged): CLOSED (registrationOpen = false)
+
+----------------------------------------------------------------
+1. PHASE 2 FEATURES IMPLEMENTED (ADDITIVE ON TOP OF PHASE 1)
+----------------------------------------------------------------
+[Privacy & Security]
+  - Disappearing messages with per-chat synced TTL (disappearingTtlSec).
+  - Advanced Last Seen / Stories privacy (EVERYONE, FRIENDS, SPECIFIC allowlist, NOBODY),
+    plus privacyMessages, privacyGroups, and showEditHistory toggle.
+  - Client-side zero-knowledge Encrypted Backup & Restore
+    (AES-256-GCM + PBKDF2WithHmacSHA256, 120,000 iterations, random salt/IV).
+  - Single-device remote session logout + auto sign-out when current session is revoked.
+  - Suspicious URL & dangerous/double-extension attachment scanner (SecurityGuard).
+  - Cautious anti-impersonation similarity warning (protects OWNER & verified users,
+    fixed homoglyph/leetspeak comparison bug found by unit tests).
+
+[Messages & Chats]
+  - Persistent message drafts (Room DB v2 + MIGRATION_1_2) with preview in Chats list.
+  - Quick replies chip bar inside ChatRoom.
+  - Unlimited pinned messages per chat -> PinnedMessagesDialog.
+  - Message edit history dialog (respecting showEditHistory privacy flag).
+  - Timed mute durations (1h, 8h, 1w, Always) + per-chat custom notification tone picker.
+  - Search filter chips (All / Media / Files / Links) + Chat Media Hub.
+  - Lossless forwarding (preserves waveform, inline media, attachment metadata).
+  - Data saver / low-data image compression toggle (480px vs 1080px).
+  - On-device StorageManager (real cache scan, canonical-path-confined selective delete,
+    clear voice cache).
+
+[Reactions & Voice]
+  - Per-UID isolated message reactions (quick strip + full emoji picker + details dialog).
+  - Voice note playback speeds 0.5x..3.0x + VOICE_COMMUNICATION DSP noise suppression.
+
+[Calls (WebRTC)]
+  - Real getStats() network quality telemetry (RTT & candidate type every 2.5s).
+  - Selectable video quality (AUTO / 240p / 480p / 720p), local virtual backdrop overlay,
+    and noise suppression toggle.
+  - Call scheduling inside chats (create, confirm, decline).
+  - Live Call Translation language selector with honest paid-service disclosure (disabled
+    pending Owner approval; no paid APIs called).
+
+[Groups & Moderation]
+  - Group Topics / Sub-chats bar & creation dialog.
+  - Group Announcement banner & editor.
+  - Group Polls (single/multi-select, hide results until closed, per-UID vote isolation).
+  - Group Management 5-tab dialog: Permissions, Members (founder cannot be demoted),
+    Join Requests, Admin Action Logs (admin-only), Anti-Spam Violations (admin-only).
+  - GroupAntiSpamEngine (duplicate burst, rapid flood, suspicious link flood).
+
+[Notifications & UX]
+  - 6 Android notification channels (messages, replies, reactions, friends, stories, calls).
+  - Notification category toggles in Settings.
+  - Missed notifications summary card in Chats list (requests, new stories, missed calls).
+
+----------------------------------------------------------------
+2. REAL VERIFICATION RESULTS
+----------------------------------------------------------------
+- Gradle compileDebugKotlin (Phase 2 compile check): SUCCEEDED
+- Gradle :app:assembleDebug: BUILD SUCCESSFUL
+- Android Unit + Robolectric (:app:testDebugUnitTest): 37/37 PASSED (0 failed, 0 skipped)
+    * ExampleRobolectricTest: 1/1
+    * ExampleUnitTest: 1/1
+    * RysalPhase2Test: 7/7
+    * RysalPresenceAndReceiptsTest: 6/6
+    * RysalRobolectricTest: 10/10
+    * RysalUnitTest: 4/4
+    * RysalWebRtcSignalingTest: 8/8
+- Firestore Emulator Security Rules (firestore.test.js): 23/23 PASSED (0 failed)
+    * Tests 1-17: Phase 1 invariants (OWNER lock, private chats, verified registry, etc.)
+    * Tests 18-23: Phase 2 rules (per-UID reactions, disappearing TTL, group send perms,
+      per-UID poll votes, admin_logs/violations isolation, call_schedules member access)
+- Live Firestore Rules Deploy: COMPLETED via deploy_firebase
+
+----------------------------------------------------------------
+3. BUGS CAUGHT & FIXED DURING VERIFICATION
+----------------------------------------------------------------
+1) Compilation signature mismatches fixed in MainActivity.kt, ContactsScreen.kt,
+   ChatRoomScreen.kt, and SettingsScreen.kt (UserSession.id, Story.authorUid/authorDisplayName,
+   NotificationHelper method signatures, CallSchedule.callType, waveform List<Int>,
+   SecurityGuard.checkImpersonation signature).
+2) Security Rules fail-open fix (caught by Emulator Test #12):
+   permMembersCanEditInfo now fails CLOSED (non-admins CANNOT rename legacy groups unless
+   permMembersCanEditInfo is explicitly set to true by an admin).
+3) Security Rules admin-hiding fix:
+   admin_logs & violations creation now enforces incoming.adminUids.hasAll(conv.adminUids).
+4) SecurityGuard homoglyph bypass fix (caught by RysalPhase2Test):
+   checkImpersonation now compares raw normalized usernames instead of folded strings so
+   leetspeak/confusable spoofs like "m4gdy" targeting "magdy" trigger the warning.
+5) SecurityGuard bare shortener detection fix (caught by RysalPhase2Test):
+   urlRegex now matches bare known shortener links (e.g. bit.ly/...) even without https://.
+
+----------------------------------------------------------------
+4. CHECKSUMS
+----------------------------------------------------------------
+APK: app/build/outputs/apk/debug/app-debug.apk
+APK (inside ZIP): apk/app-debug.apk
+APK Size: 74,115,350 bytes
+APK SHA-256: 74de6d2f7b30cdc76a20824cf386e1b1236d979a39a4868bb1f883bfa202c55c
+
+----------------------------------------------------------------
+5. HONEST ENVIRONMENT LIMITATIONS & PAID-SERVICE DISCLOSURES
+----------------------------------------------------------------
+- Two-device live testing (real audio/video WebRTC media, background push delivery,
+  real carrier NAT traversal, and hardware microphone DSP noise suppression) CANNOT be
+  executed in this cloud build container (no ADB, emulators, or physical phones).
+- Compile & unit tests DO NOT prove real two-device runtime behavior.
+- Debug-signed APK only; Play Store production Release requires your private upload keystore.
+- No paid external services are enabled or hardcoded:
+    1) TURN relay server (required for restrictive NATs): configure optionally in Owner Dashboard.
+    2) Cloud live call translation: disabled pending explicit Owner approval & billing choice.
+    3) Large multi-MB original media storage: requires Firebase Storage / Cloud bucket;
+       current inline Firestore media remains safely capped under the ~1MB document limit.
+- RYSAL_FINAL.zip is available for direct download from the Google AI Studio File Explorer.

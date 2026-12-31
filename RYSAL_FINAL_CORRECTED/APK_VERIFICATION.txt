@@ -1,0 +1,28 @@
+RYSAL_FINAL_CORRECTED/apk/app-debug.apk — BINARY VERIFICATION
+==============================================================
+Source APK: app/build/outputs/apk/debug/app-debug.apk
+Built at:   2026-12-28 01:56:23 UTC
+Size:       74496089 bytes
+SHA-256:    4b506b090d3006e243db8f55045475616f6011dbb33c2775acb1fbdb28ecdc16
+
+aapt2 dump badging:
+package: name='com.aistudio.rysal.mkrxqp' versionCode='2' versionName='2.1.0' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+targetSdkVersion:'37'
+application-label:'RYSAL'
+application-icon-160:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-480:'res/mipmap-anydpi-v26/ic_launcher.xml'
+
+apksigner verify --print-certs:
+V2 Signer: certificate DN: CN=Android Debug, O=Android, C=US
+V2 Signer: certificate SHA-256 digest: 846fca398be14596823cf11e27647552b185ef6ba8c70181df43321c81790828
+V2 Signer: certificate SHA-1 digest: 64801975c50edfe5e834ca9a663e0e489100af57
+V2 Signer: certificate MD5 digest: 49a942c4c898e1aded4ec1c3c695b8c4
+
+Verified resources inside APK:
+- Theme.MyApplication windowBackground = #ff008069 (NOT #0a0a0d)
+- ic_launcher_background.xml fillColor = #ff008069
+- res/drawable/img_owner_banner.jpg = emerald teal geometric banner (matches source)
+- res/mipmap-xxxhdpi-v4/ic_launcher.png = green/white icon (matches source)
+- res/mipmap-xxxhdpi-v4/ic_launcher_round.png = green/white round icon (matches source)
+- DEX contains: v2.1.0, OwnerHeroStatPill, OwnerAdminDashboardContent, magdyelhaag2@gmail.com, com.aistudio.rysal.mkrxqp
+- resources.arsc contains: gen-lang-client-0704448319, ai-studio-android-rysal-e12ce9a5-614f-4189-9a5d-57f6136439cc

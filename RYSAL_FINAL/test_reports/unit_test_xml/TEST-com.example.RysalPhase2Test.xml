@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.RysalPhase2Test" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-28T01:38:16.266Z" hostname="localhost" time="11.012">
+  <properties/>
+  <testcase name="security_guard_impersonation_protects_owner_and_verified_without_false_positives" classname="com.example.RysalPhase2Test" time="9.263"/>
+  <testcase name="security_guard_url_analysis_flags_risky_patterns" classname="com.example.RysalPhase2Test" time="0.112"/>
+  <testcase name="group_anti_spam_blocks_duplicate_and_burst_and_resets" classname="com.example.RysalPhase2Test" time="0.059"/>
+  <testcase name="voice_speed_steps_call_stats_and_timed_mute_logic" classname="com.example.RysalPhase2Test" time="0.069"/>
+  <testcase name="security_guard_file_safety_catches_executables_and_double_extensions" classname="com.example.RysalPhase2Test" time="0.054"/>
+  <testcase name="encrypted_backup_round_trip_and_tamper_rejection" classname="com.example.RysalPhase2Test" time="0.746"/>
+  <testcase name="storage_manager_scans_and_blocks_deletion_outside_cache" classname="com.example.RysalPhase2Test" time="0.098"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.RysalRobolectricTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-28T01:38:30.231Z" hostname="localhost" time="5.73">
+  <properties/>
+  <testcase name="settings_shows_owner_panel_for_owner_role" classname="com.example.RysalRobolectricTest" time="3.352"/>
+  <testcase name="contacts_and_chats_empty_states_render_exact_search_controls" classname="com.example.RysalRobolectricTest" time="0.581"/>
+  <testcase name="onboarding_hides_all_owner_and_admin_options_even_for_first_user" classname="com.example.RysalRobolectricTest" time="0.439"/>
+  <testcase name="room_offline_queue_deduplicates_retries_and_persists_messages" classname="com.example.RysalRobolectricTest" time="0.316"/>
+  <testcase name="settings_hides_owner_panel_for_regular_user" classname="com.example.RysalRobolectricTest" time="0.207"/>
+  <testcase name="onboarding_blocks_stranger_before_owner_bootstrap" classname="com.example.RysalRobolectricTest" time="0.126"/>
+  <testcase name="contacts_shows_add_button_for_searched_new_user" classname="com.example.RysalRobolectricTest" time="0.243"/>
+  <testcase name="contacts_shows_accept_button_when_searched_user_sent_incoming_request" classname="com.example.RysalRobolectricTest" time="0.181"/>
+  <testcase name="manifest_and_metadata_match_rysal_security_rules" classname="com.example.RysalRobolectricTest" time="0.115"/>
+  <testcase name="onboarding_blocks_registration_when_closed_by_owner" classname="com.example.RysalRobolectricTest" time="0.152"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
