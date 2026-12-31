@@ -118,10 +118,14 @@ object EncryptedBackupManager {
         require(passphrase.isNotBlank()) { "أدخل كلمة مرور فك التشفير" }
         val env = JSONObject(envelopeJson)
         require(env.optString("app") == "RYSAL_E2EE_BACKUP") { "ملف غير صالح — ليس نسخة احتياطية مشفرة من RYSAL" }
-        val iter = env.optInt("iter", KDF_ITERATIONS).coerceIn(10_000, 500_000)
+        val iter = env.optInt("iter", KDF_ITERATIONS)
+        require(iter in 10_000..500_000) { "إعدادات اشتقاق المفتاح غير صالحة في ملف النسخة الاحتياطية" }
         val salt = Base64.decode(env.getString("salt"), Base64.NO_WRAP)
         val iv = Base64.decode(env.getString("iv"), Base64.NO_WRAP)
         val cipherBytes = Base64.decode(env.getString("data"), Base64.NO_WRAP)
+        require(salt.size == SALT_BYTES) { "قيمة salt غير صالحة في النسخة الاحتياطية" }
+        require(iv.size == IV_BYTES) { "قيمة IV غير صالحة في النسخة الاحتياطية" }
+        require(cipherBytes.size > (GCM_TAG_BITS / 8)) { "بيانات النسخة الاحتياطية ناقصة أو تالفة" }
 
         val key = deriveKey(passphrase, salt, iter)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -201,6 +205,10 @@ object EncryptedBackupManager {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val raw = factory.generateSecret(spec).encoded
         spec.clearPassword()
-        return SecretKeySpec(raw, "AES")
+        return try {
+            SecretKeySpec(raw, "AES")
+        } finally {
+            raw.fill(0)
+        }
     }
 }

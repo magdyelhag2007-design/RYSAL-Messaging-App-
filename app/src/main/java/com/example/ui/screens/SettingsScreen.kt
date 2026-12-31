@@ -894,7 +894,10 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (latestRelease == null) {
-                        Text("أنت تستخدم أحدث إصدار متاح (v$currentVersionCode).")
+                        Text(
+                            if (strings.isArabic) "أنت تستخدم أحدث إصدار متاح (v${com.example.BuildConfig.VERSION_NAME} - build $currentVersionCode)."
+                            else "You are on the latest available version (v${com.example.BuildConfig.VERSION_NAME} - build $currentVersionCode)."
+                        )
                     } else {
                         Text("الإصدار: ${latestRelease.versionName} (${latestRelease.versionCode})", fontWeight = FontWeight.Bold, color = rysal.accentStrong)
                         Text(latestRelease.changelog)
@@ -904,11 +907,22 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = rysal.bubbleMeta
                         )
-                        if (latestRelease.downloadUrl.startsWith("https://")) {
+                        val parsedUri = runCatching { Uri.parse(latestRelease.downloadUrl.trim()) }.getOrNull()
+                        val isSafeHttps = parsedUri != null &&
+                            parsedUri.scheme.equals("https", ignoreCase = true) &&
+                            !parsedUri.host.isNullOrBlank()
+                        if (isSafeHttps && parsedUri != null) {
                             RysalGoldButton(
                                 text = if (strings.isArabic) "فتح رابط التنزيل الآمن" else "Open secure download",
                                 onClick = {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.downloadUrl)))
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, parsedUri))
+                                    }.onFailure {
+                                        onNotify?.invoke(
+                                            if (strings.isArabic) "لا يوجد متصفح متاح لفتح الرابط"
+                                            else "No browser available to open link"
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )

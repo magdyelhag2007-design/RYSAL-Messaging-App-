@@ -115,9 +115,23 @@ object SecurityGuard {
     fun analyzeLinksInText(text: String): List<LinkSafetyReport> =
         extractUrls(text).map { analyzeUrl(it) }.filter { it.isSuspicious }
 
+    private val bidiControlChars = setOf(
+        '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+        '\u2066', '\u2067', '\u2068', '\u2069', '\u200E', '\u200F'
+    )
+
     fun analyzeFileName(fileName: String?): FileSafetyReport {
-        val clean = fileName?.trim().orEmpty()
-        if (clean.isBlank()) return FileSafetyReport("", false, null)
+        val raw = fileName?.trim().orEmpty()
+        if (raw.isBlank()) return FileSafetyReport("", false, null)
+        val hasBidiSpoof = raw.any { it in bidiControlChars }
+        val clean = raw.filterNot { it in bidiControlChars || it.code < 0x20 || it.code == 0x7F }
+        if (hasBidiSpoof) {
+            return FileSafetyReport(
+                clean,
+                true,
+                "تنبيه خطير: اسم الملف يحتوي على رموز إخفاء/عكس اتجاه قد تخفي الامتداد الحقيقي"
+            )
+        }
         val lower = clean.lowercase()
         val parts = lower.split('.').filter { it.isNotBlank() }
         if (parts.size < 2) return FileSafetyReport(clean, false, null)
@@ -280,6 +294,19 @@ object GroupAntiSpamEngine {
         val suspiciousLinks = SecurityGuard.analyzeLinksInText(clean)
         if (suspiciousLinks.size >= 2) {
             return SpamCheckResult(true, "روابط مشبوهة متكررة (${suspiciousLinks.size})")
+        }
+
+        // Prune expired buckets and bound total tracked groups to avoid unbounded growth
+        if (recentByGroup.size >= 64) {
+            val iter = recentByGroup.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                entry.value.removeAll { nowMs - it.first > WINDOW_MS }
+                if (entry.value.isEmpty()) iter.remove()
+            }
+            if (recentByGroup.size >= 64) {
+                recentByGroup.keys.firstOrNull()?.let { recentByGroup.remove(it) }
+            }
         }
 
         val list = recentByGroup.getOrPut(conversationId) { mutableListOf() }

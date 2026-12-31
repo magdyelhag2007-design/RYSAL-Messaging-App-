@@ -392,7 +392,7 @@ class RysalCallManager(
         val current = _state.value
         when (packet.kind) {
             RtcSignalKind.OFFER -> {
-                if (packet.calleeUid != currentUid) return
+                if (packet.calleeUid != currentUid || packet.sdp.isNullOrBlank()) return
 
                 // Renegotiation / ICE restart offer for the SAME active call
                 if (packet.isIceRestart && packet.callId == current.callId && !packet.sdp.isNullOrBlank()) {
@@ -866,6 +866,7 @@ class RysalCallManager(
         ringTimeoutJob?.cancel()
         disconnectWatchdogJob?.cancel()
         timerJob?.cancel()
+        statsPollingJob?.cancel()
         autoDismissJob?.cancel()
         stopRingingAudio()
         NotificationHelper.cancelIncomingCallNotification(appContext)

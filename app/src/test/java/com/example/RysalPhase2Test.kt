@@ -243,4 +243,61 @@ class RysalPhase2Test {
         assertFalse(prefs.isChatMutedNow("expired", now))
         assertFalse(prefs.isChatMutedNow("unknown", now))
     }
+
+    @Test
+    fun security_guard_flags_unicode_bidi_filename_spoofing() {
+        val spoofed = SecurityGuard.analyzeFileName("invoice\u202Efdp.apk")
+        assertTrue(spoofed.isDangerous)
+        assertNotNull(spoofed.reason)
+        assertFalse(spoofed.fileName.contains('\u202E'))
+
+        val sanitizedDisplay = com.example.data.media.MediaHelper.sanitizeDisplayFileName("../secret\\doc\u202E.pdf")
+        assertFalse(sanitizedDisplay.contains('/'))
+        assertFalse(sanitizedDisplay.contains('\\'))
+        assertFalse(sanitizedDisplay.contains('\u202E'))
+
+        val safeVoiceId = VoiceNoteManager.sanitizeCacheId("../../etc/passwd")
+        assertFalse(safeVoiceId.contains('/'))
+        assertFalse(safeVoiceId.contains('.'))
+    }
+
+    @Test
+    fun encrypted_backup_rejects_invalid_salt_iv_iter_and_truncated_cipher() {
+        val badSaltJson = """
+            {"app":"RYSAL_E2EE_BACKUP","v":1,"kdf":"PBKDF2WithHmacSHA256","iter":120000,"cipher":"AES-256-GCM","salt":"AAAA","iv":"AAAAAAAAAAAAAAAA","data":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+        """.trimIndent()
+        var badSaltFailed = false
+        try {
+            EncryptedBackupManager.decryptBackup("StrongPassword#2026", badSaltJson)
+        } catch (_: IllegalArgumentException) {
+            badSaltFailed = true
+        }
+        assertTrue(badSaltFailed)
+
+        val badIterJson = """
+            {"app":"RYSAL_E2EE_BACKUP","v":1,"kdf":"PBKDF2WithHmacSHA256","iter":100,"cipher":"AES-256-GCM","salt":"AAAAAAAAAAAAAAAAAAAAAA==","iv":"AAAAAAAAAAAAAAAA","data":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+        """.trimIndent()
+        var badIterFailed = false
+        try {
+            EncryptedBackupManager.decryptBackup("StrongPassword#2026", badIterJson)
+        } catch (_: IllegalArgumentException) {
+            badIterFailed = true
+        }
+        assertTrue(badIterFailed)
+    }
+
+    @Test
+    fun group_anti_spam_prunes_across_many_groups() {
+        val base = 2_000_000L
+        for (i in 1..80) {
+            assertFalse(GroupAntiSpamEngine.check("grp_prune_$i", "hello $i", base + i).isSpam)
+        }
+        // Still cleanly detects spam on latest group
+        val hot = "grp_prune_80"
+        assertFalse(GroupAntiSpamEngine.check(hot, "repeat", base + 100).isSpam)
+        assertFalse(GroupAntiSpamEngine.check(hot, "repeat", base + 200).isSpam)
+        assertFalse(GroupAntiSpamEngine.check(hot, "repeat", base + 300).isSpam)
+        assertTrue(GroupAntiSpamEngine.check(hot, "repeat", base + 400).isSpam)
+        GroupAntiSpamEngine.reset(hot)
+    }
 }

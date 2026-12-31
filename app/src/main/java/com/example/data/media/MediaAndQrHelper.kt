@@ -97,13 +97,27 @@ object MediaHelper {
     }
 
     fun decodeBase64Bitmap(b64: String?): Bitmap? {
-        if (b64.isNullOrBlank()) return null
+        if (b64.isNullOrBlank() || b64.length > 600_000) return null
         return try {
             val bytes = Base64.decode(b64, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun sanitizeDisplayFileName(raw: String?): String {
+        val cleaned = raw.orEmpty()
+            .replace('/', '_')
+            .replace('\\', '_')
+            .filterNot {
+                it.code < 0x20 || it.code == 0x7F ||
+                    it in setOf('\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069', '\u200E', '\u200F')
+            }
+            .trim()
+            .trim('.')
+            .take(120)
+        return cleaned.ifBlank { "attachment" }
     }
 
     fun readFileInfo(context: Context, uri: Uri): PickedFileInfo {
@@ -118,7 +132,7 @@ object MediaHelper {
             }
         }
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-        return PickedFileInfo(name = name, mimeType = mime, sizeBytes = size)
+        return PickedFileInfo(name = sanitizeDisplayFileName(name), mimeType = mime, sizeBytes = size.coerceAtLeast(0L))
     }
 
     fun sha256Hex(bytes: ByteArray): String {

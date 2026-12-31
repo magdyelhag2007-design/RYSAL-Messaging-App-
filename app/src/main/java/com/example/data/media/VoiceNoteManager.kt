@@ -38,6 +38,9 @@ class VoiceNoteManager(private val context: Context) {
 
     companion object {
         val SPEED_STEPS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f)
+
+        internal fun sanitizeCacheId(raw: String): String =
+            raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120).ifBlank { "voice" }
     }
 
     private val voiceDir: File
@@ -141,8 +144,11 @@ class VoiceNoteManager(private val context: Context) {
             return
         }
         stopPlayback()
+        val safeId = sanitizeCacheId(messageId)
         val file = localFile?.takeIf { it.exists() } ?: run {
-            val cached = File(voiceDir, "$messageId.m4a")
+            val baseDir = voiceDir.canonicalFile
+            val cached = File(baseDir, "$safeId.m4a").canonicalFile
+            if (cached.parentFile != baseDir) return
             if (cached.exists() && cached.length() > 0L) cached
             else if (!inlineBase64.isNullOrBlank()) {
                 try {

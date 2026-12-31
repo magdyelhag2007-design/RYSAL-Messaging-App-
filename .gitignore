@@ -1,21 +1,50 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+build/
+**/build/
 *.iml
-.gradle
-.kotlin
+
+# Android Studio local settings & secrets
 /local.properties
+local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
 .env
-debug.keystore
-.android-preview/
-*-debug.log
+.env.*
+!.env.example
 
+# Signing keys & credentials (NEVER commit private keys or passwords!)
+*.jks
+*.keystore
+*.keystore.base64
+debug.keystore
+debug.keystore.base64
+*.p12
+*.pfx
+service-account*.json
+*-adminsdk-*.json
+
+# Generated artifacts, APKs, archives & temporary logs
+*.apk
+*.aab
+*.zip
+/captures
+.android-preview/
+.build-outputs/
+DIRECT_APK_DOWNLOAD/
+RYSAL_FINAL/
+RYSAL_FINAL_CORRECTED/
+public/assets/aistudio/
+*-debug.log
+firestore-debug.log
+
+# OS noise
+.DS_Store
+Thumbs.db

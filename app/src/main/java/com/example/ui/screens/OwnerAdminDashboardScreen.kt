@@ -228,7 +228,7 @@ fun OwnerAdminDashboardContent(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                         }
                         Text(
-                            text = "v2.1.0",
+                            text = "v${com.example.BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color(0xFFD9FDD3),
                             modifier = Modifier

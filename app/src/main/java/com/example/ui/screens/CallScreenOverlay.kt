@@ -252,7 +252,7 @@ fun CallScreenOverlay(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = when {
                             state.phase == CallPhase.FAILED -> CrimsonDanger
-                            state.isReconnecting -> Color(0xFFFFB74D)
+                            state.isReconnecting -> Color(0xFF80CBC4)
                             else -> WaGreenBright
                         },
                         textAlign = TextAlign.Center
@@ -306,7 +306,7 @@ fun CallScreenOverlay(
                             Icon(
                                 imageVector = if (state.isReconnecting) Icons.Rounded.WifiOff else Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = if (state.isReconnecting) Color(0xFFFFB74D) else WaGreenBright,
+                                tint = if (state.isReconnecting) Color(0xFF80CBC4) else WaGreenBright,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
@@ -375,7 +375,7 @@ fun CallScreenOverlay(
                         else if (state.phase == CallPhase.CONNECTED) formatVoiceDuration(state.durationSec)
                         else state.statusText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.isReconnecting) Color(0xFFFFB74D) else WaGreenBright
+                        color = if (state.isReconnecting) Color(0xFF80CBC4) else WaGreenBright
                     )
                 }
             }

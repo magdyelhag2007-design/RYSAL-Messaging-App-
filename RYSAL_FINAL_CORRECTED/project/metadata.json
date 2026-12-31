@@ -1,6 +1,0 @@
-{
-  "name": "RYSAL",
-  "description": "تطبيق مراسلة فوري فاخر بالأسود والذهبي مع دعم العربية RTL والإنجليزية، بحث باليوزر نيم فقط، مجموعات، قصص، ولوحة مالك محمية.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

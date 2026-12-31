@@ -1,0 +1,66 @@
+name: Build RYSAL Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      APK_VERSION: "2.2.0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Run JVM and Robolectric unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APKs (ABI splits + Universal)
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Stage RYSAL Debug APK
+        run: |
+          mkdir -p dist
+          if [ -f app/build/outputs/apk/debug/app-universal-debug.apk ]; then
+            cp app/build/outputs/apk/debug/app-universal-debug.apk "dist/RYSAL-v${APK_VERSION}.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/RYSAL-v${APK_VERSION}.apk"
+          fi
+          sha256sum "dist/RYSAL-v${APK_VERSION}.apk" | tee "dist/RYSAL-v${APK_VERSION}.apk.sha256"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RYSAL-v2.2.0-Debug-APK
+          path: dist/*
+
+      - name: Create or update GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "RYSAL ${{ github.ref_name }} (Debug APK)"
+          body: |
+            Automated build of **RYSAL** (Debug APK, NOT a signed Release APK).
+            Verify SHA-256 against the attached `.sha256` file before installing.
+          files: dist/*

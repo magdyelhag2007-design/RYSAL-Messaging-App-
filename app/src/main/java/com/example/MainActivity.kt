@@ -204,7 +204,7 @@ private fun AuthenticatedRysalApp(
                 val repo = RysalRepository(db, application.database.cacheDao())
                 val social = RysalSocialRepository(db, repo)
                 val phase2 = RysalPhase2Repository(db, application.database.cacheDao())
-                RysalSessionViewModel(repo, social, currentUserId, appVersionCode = 1L, phase2Repo = phase2)
+                RysalSessionViewModel(repo, social, currentUserId, appVersionCode = BuildConfig.VERSION_CODE.toLong(), phase2Repo = phase2)
             }
         }
     )
@@ -424,9 +424,10 @@ private fun AuthenticatedRysalApp(
                     lifecycleOwner.lifecycle.removeObserver(observer)
                 }
             }
+            val latestMe by androidx.compose.runtime.rememberUpdatedState(me)
             DisposableEffect(presenceManager) {
                 onDispose {
-                    presenceManager.broadcastPresence(me, false)
+                    presenceManager.broadcastPresence(latestMe, false)
                     presenceManager.dispose()
                 }
             }
@@ -603,7 +604,10 @@ private fun AuthenticatedRysalApp(
                             conversation = currentConv,
                             allConversations = conversations,
                             onStartCall = { peerUid, peerName, callType ->
-                                callManager.startOutgoingCall(me, currentConv.id, peerUid, peerName, callType)
+                                runWithCallPermissions(callType) { camOk ->
+                                    val effectiveType = if (callType == CallType.VIDEO && !camOk) CallType.AUDIO else callType
+                                    callManager.startOutgoingCall(me, currentConv.id, peerUid, peerName, effectiveType)
+                                }
                             },
                             onBack = { activeConversation = null },
                             peerPresence = dmPeerUid?.let { peerPresenceMap[it] },
