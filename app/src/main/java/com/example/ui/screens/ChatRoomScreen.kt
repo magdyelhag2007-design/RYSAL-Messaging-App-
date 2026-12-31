@@ -637,7 +637,7 @@ fun ChatRoomScreen(
                                             fontWeight = if (isPeerTyping || isPeerOnline) FontWeight.SemiBold else FontWeight.Normal
                                         ),
                                         color = if (isPeerTyping || isPeerOnline) Color(0xFFB9F6CA) else chatHeaderSub,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }

@@ -186,8 +186,7 @@ fun OwnerAdminDashboardContent(
         users.count { u ->
             u.uid == ownerLock?.ownerUid ||
                 u.role == "OWNER" ||
-                u.uid in verifiedRegistry.verifiedUids ||
-                normalizeUsername(u.username) in verifiedRegistry.verifiedUsernames.map { normalizeUsername(it) }
+                u.uid in verifiedRegistry.verifiedUids
         }
     }
 
@@ -357,8 +356,7 @@ private fun OwnerVerificationTab(
         { u ->
             u.uid == ownerUid ||
                 u.role == "OWNER" ||
-                u.uid in verifiedRegistry.verifiedUids ||
-                normalizeUsername(u.username) in verifiedRegistry.verifiedUsernames.map { normalizeUsername(it) }
+                u.uid in verifiedRegistry.verifiedUids
         }
     }
 
@@ -765,8 +763,7 @@ private fun OwnerUsersTab(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered, key = { it.uid }) { user ->
                 val isOwnerUser = user.uid == ownerUid || user.role == "OWNER"
-                val isVer = isOwnerUser || user.uid in verifiedRegistry.verifiedUids ||
-                    normalizeUsername(user.username) in verifiedRegistry.verifiedUsernames.map { normalizeUsername(it) }
+                val isVer = isOwnerUser || user.uid in verifiedRegistry.verifiedUids
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(

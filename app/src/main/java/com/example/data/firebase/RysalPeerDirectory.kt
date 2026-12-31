@@ -41,18 +41,14 @@ data class PeerDirectoryState(
     }
 
     fun isOriginalOwner(uid: String?, username: String? = null): Boolean {
-        if (ownerUid.isNotBlank() && uid == ownerUid) return true
-        if (ownerUsername.isNotBlank() && !username.isNullOrBlank() &&
-            normalizeUsername(username) == normalizeUsername(ownerUsername)
-        ) return true
-        return false
+        // Owner identity must be verified by immutable Firebase UID only.
+        return ownerUid.isNotBlank() && !uid.isNullOrBlank() && uid == ownerUid
     }
 
     fun isVerified(uid: String?, username: String? = null): Boolean {
         // Sole OWNER is ALWAYS verified permanently
         if (isOriginalOwner(uid, username)) return true
         if (!uid.isNullOrBlank() && uid in verifiedUids) return true
-        if (!username.isNullOrBlank() && normalizeUsername(username) in verifiedUsernames) return true
         return false
     }
 }
@@ -98,10 +94,15 @@ class RysalPeerDirectory(
     fun syncOwnerLock(ownerLock: OwnerLock?) {
         if (ownerLock == null) return
         val cleanOwnerUsername = normalizeUsername(ownerLock.ownerUsername)
-        _state.update {
-            it.copy(
+        _state.update { current ->
+            val ownerChanged =
+                current.ownerUid != ownerLock.ownerUid ||
+                current.ownerUsername != cleanOwnerUsername
+
+            current.copy(
                 ownerUid = ownerLock.ownerUid,
-                ownerUsername = cleanOwnerUsername
+                ownerUsername = cleanOwnerUsername,
+                ownerCard = if (ownerChanged) null else current.ownerCard
             )
         }
         if (cleanOwnerUsername.length >= 3) {
@@ -176,7 +177,11 @@ class RysalPeerDirectory(
             val nextAvatarUname = if (avatar != null) cur.avatarByUsername + (cleanUname to avatar) else cur.avatarByUsername
             val nextNames = if (idx.displayName.isNotBlank()) cur.displayNameByUid + (idx.uid to idx.displayName) else cur.displayNameByUid
             cur.copy(
-                ownerCard = if (isOwnerDoc || idx.uid == cur.ownerUid) idx else cur.ownerCard,
+                ownerCard = if (
+                    cur.ownerUid.isNotBlank() &&
+                    idx.uid == cur.ownerUid &&
+                    cleanUname == cur.ownerUsername
+                ) idx else cur.ownerCard,
                 avatarByUid = nextAvatarUid,
                 avatarByUsername = nextAvatarUname,
                 displayNameByUid = nextNames
