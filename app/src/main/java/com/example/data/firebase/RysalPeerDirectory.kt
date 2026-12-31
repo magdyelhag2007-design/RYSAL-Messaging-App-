@@ -176,61 +176,34 @@ class RysalPeerDirectory(
         val cleanUname = normalizeUsername(idx.username)
         val documentUsername = normalizeUsername(snap.id)
 
-        // A username index must identify the same username as its document ID.
+        // Validate that the username index matches its document ID.
         if (cleanUname.isBlank() || cleanUname != documentUsername) return
 
-        val requestVersion = synchronized(profileRequestVersions) {
-            val next = (profileRequestVersions[idx.uid] ?: 0L) + 1L
-            profileRequestVersions[idx.uid] = next
-            next
-        }
+        // Username documents are readable by signed-in users and contain
+        // the public profile fields needed for displaying peer avatars.
+        val avatar = idx.avatarInline?.takeIf { it.isNotBlank() }
+        val displayName = idx.displayName.takeIf { it.isNotBlank() }
 
-        scope.launch {
-            try {
-                val userSnap = db.collection("users").document(idx.uid).get().await()
-                if (!userSnap.exists()) return@launch
+        _state.update { cur ->
+            val stillCurrentOwner =
+                cur.ownerUid == idx.uid && cur.ownerUsername == cleanUname
 
-                val profileUid = userSnap.getString("uid").orEmpty()
-                val profileUsername = normalizeUsername(
-                    userSnap.getString("username").orEmpty()
-                )
-
-                // Accept profile data only when both immutable UID and current username match.
-                if (profileUid != idx.uid || profileUsername != cleanUname) return@launch
-
-                val avatar = userSnap.getString("avatarInline")
-                    ?.takeIf { it.isNotBlank() }
-                val displayName = userSnap.getString("displayName")
-                    ?.takeIf { it.isNotBlank() }
-
-                synchronized(profileRequestVersions) {
-                    if (profileRequestVersions[idx.uid] != requestVersion) return@launch
-
-                    _state.update { cur ->
-                        val stillCurrentOwner =
-                            cur.ownerUid == idx.uid && cur.ownerUsername == cleanUname
-
-                        cur.copy(
-                            ownerCard = if (stillCurrentOwner) idx.copy(
-                                avatarInline = avatar,
-                                displayName = displayName.orEmpty()
-                            ) else cur.ownerCard,
-                            avatarByUid = if (avatar != null) {
-                                cur.avatarByUid + (idx.uid to avatar)
-                            } else {
-                                cur.avatarByUid - idx.uid
-                            },
-                            displayNameByUid = if (displayName != null) {
-                                cur.displayNameByUid + (idx.uid to displayName)
-                            } else {
-                                cur.displayNameByUid - idx.uid
-                            }
-                        )
-                    }
+            cur.copy(
+                ownerCard = if (stillCurrentOwner) idx.copy(
+                    avatarInline = avatar,
+                    displayName = displayName.orEmpty()
+                ) else cur.ownerCard,
+                avatarByUid = if (avatar != null) {
+                    cur.avatarByUid + (idx.uid to avatar)
+                } else {
+                    cur.avatarByUid - idx.uid
+                },
+                displayNameByUid = if (displayName != null) {
+                    cur.displayNameByUid + (idx.uid to displayName)
+                } else {
+                    cur.displayNameByUid - idx.uid
                 }
-            } catch (e: Exception) {
-                Log.w(tag, "Peer profile validation skipped for UID ${idx.uid}: ${e.message}")
-            }
+            )
         }
     }
 
