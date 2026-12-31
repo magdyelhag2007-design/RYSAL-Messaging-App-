@@ -31,13 +31,8 @@ data class PeerDirectoryState(
     val displayNameByUid: Map<String, String> = emptyMap()
 ) {
     fun avatarFor(uid: String?, username: String? = null): String? {
-        if (!uid.isNullOrBlank()) {
-            avatarByUid[uid]?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        if (!username.isNullOrBlank()) {
-            avatarByUsername[normalizeUsername(username)]?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        return null
+        if (uid.isNullOrBlank()) return null
+        return avatarByUid[uid]?.takeIf { it.isNotBlank() }
     }
 
     fun isOriginalOwner(uid: String?, username: String? = null): Boolean {
