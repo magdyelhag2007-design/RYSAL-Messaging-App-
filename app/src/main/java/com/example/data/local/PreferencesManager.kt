@@ -5,17 +5,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
-import java.security.MessageDigest
-import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.CallVideoQuality
 import com.example.data.model.VirtualBackdrop
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 private val Context.rysalPrefs by preferencesDataStore(name = "rysal_settings")
@@ -45,9 +39,7 @@ data class AppPreferences(
     val callTranslateLang: String = "ar",
     val chatToneUris: Map<String, String> = emptyMap(),
     val chatMutedUntilMs: Map<String, Long> = emptyMap(),
-    val lastOpenedAppMs: Long = 0L,
-    val chatLockedIds: Set<String> = emptySet(),
-    val chatPinConfigured: Boolean = false
+    val lastOpenedAppMs: Long = 0L
 ) {
     fun isChatMutedNow(convId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val until = chatMutedUntilMs[convId] ?: return false
@@ -79,9 +71,6 @@ class PreferencesManager(private val context: Context) {
         val CHAT_TONES_JSON = stringPreferencesKey("chat_tones_json")
         val CHAT_MUTE_JSON = stringPreferencesKey("chat_mute_until_json")
         val LAST_OPENED_MS = longPreferencesKey("last_opened_app_ms")
-        val CHAT_LOCKED_IDS = stringSetPreferencesKey("chat_locked_ids")
-        val CHAT_PIN_SALT = stringPreferencesKey("chat_pin_salt")
-        val CHAT_PIN_HASH = stringPreferencesKey("chat_pin_hash")
     }
 
     val preferences: Flow<AppPreferences> = context.rysalPrefs.data.map { prefs ->
@@ -114,10 +103,7 @@ class PreferencesManager(private val context: Context) {
             callTranslateLang = prefs[Keys.CALL_TRANSLATE_LANG] ?: "ar",
             chatToneUris = decodeStringMap(prefs[Keys.CHAT_TONES_JSON]),
             chatMutedUntilMs = decodeLongMap(prefs[Keys.CHAT_MUTE_JSON]),
-            lastOpenedAppMs = prefs[Keys.LAST_OPENED_MS] ?: 0L,
-            chatLockedIds = prefs[Keys.CHAT_LOCKED_IDS] ?: emptySet(),
-            chatPinConfigured = !prefs[Keys.CHAT_PIN_SALT].isNullOrBlank() &&
-                !prefs[Keys.CHAT_PIN_HASH].isNullOrBlank()
+            lastOpenedAppMs = prefs[Keys.LAST_OPENED_MS] ?: 0L
         )
     }
 
@@ -155,62 +141,6 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
-    suspend fun setChatLocked(convId: String, locked: Boolean) {
-        require(convId.isNotBlank()) { "Conversation ID is required" }
-        context.rysalPrefs.edit { prefs ->
-            val ids = (prefs[Keys.CHAT_LOCKED_IDS] ?: emptySet()).toMutableSet()
-            if (locked) ids.add(convId) else ids.remove(convId)
-            prefs[Keys.CHAT_LOCKED_IDS] = ids
-        }
-    }
-
-    suspend fun setChatPin(pin: String) {
-        require(pin.matches(Regex("^[0-9]{4,8}$"))) {
-            "PIN must contain 4 to 8 digits"
-        }
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val hash = derivePinHash(pin, salt)
-        context.rysalPrefs.edit { prefs ->
-            prefs[Keys.CHAT_PIN_SALT] = salt.toHex()
-            prefs[Keys.CHAT_PIN_HASH] = hash.toHex()
-        }
-    }
-
-    suspend fun verifyChatPin(pin: String): Boolean {
-        if (!pin.matches(Regex("^[0-9]{4,8}$"))) return false
-        val prefs = context.rysalPrefs.data.first()
-        val salt = prefs[Keys.CHAT_PIN_SALT]?.hexToBytes() ?: return false
-        val expected = prefs[Keys.CHAT_PIN_HASH]?.hexToBytes() ?: return false
-        val actual = derivePinHash(pin, salt)
-        return MessageDigest.isEqual(expected, actual)
-    }
-
-    suspend fun changeChatPin(currentPin: String, newPin: String): Boolean {
-        if (!verifyChatPin(currentPin)) return false
-        if (!newPin.matches(Regex("^[0-9]{4,8}$"))) return false
-        setChatPin(newPin)
-        return true
-    }
-
-    private fun derivePinHash(pin: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, 120_000, 256)
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                .generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
-    }
-
-    private fun ByteArray.toHex(): String =
-        joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
-    private fun String.hexToBytes(): ByteArray? {
-        if (length % 2 != 0 || !matches(Regex("^[0-9a-fA-F]*$"))) return null
-        return runCatching {
-            chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        }.getOrNull()
-    }
 
     suspend fun setTurnConfig(url: String, username: String, credential: String) {
         context.rysalPrefs.edit {

@@ -1,7 +1,5 @@
 package com.example
 
-import com.example.ui.screens.ChatPinGateScreen
-import com.example.ui.screens.ChatPinSetupDialog
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -330,8 +328,6 @@ private fun AuthenticatedRysalApp(
             val searchMessage by vm.searchMessage.collectAsStateWithLifecycle()
 
             var activeConversation by remember { mutableStateOf<Conversation?>(null) }
-            var unlockedChatIds by remember(me.uid) { mutableStateOf<Set<String>>(emptySet()) }
-            var pinSetupConversationId by remember { mutableStateOf<String?>(null) }
             var showOwnerPanel by remember { mutableStateOf(false) }
             LaunchedEffect(isVerifiedOwner) {
                 if (!isVerifiedOwner && showOwnerPanel) showOwnerPanel = false
@@ -603,22 +599,7 @@ private fun AuthenticatedRysalApp(
                         } else null
                     }
                     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { _ ->
-                        if (currentConv.id in prefs.chatLockedIds && currentConv.id !in unlockedChatIds) {
-                            ChatPinGateScreen(
-                                isArabic = prefs.language == "ar",
-                                onBack = { activeConversation = null },
-                                onSubmitPin = { enteredPin ->
-                                    scope.launch {
-                                        if (app.preferencesManager.verifyChatPin(enteredPin)) {
-                                            unlockedChatIds = unlockedChatIds + currentConv.id
-                                        } else {
-                                            vm.notify(if (prefs.language == "ar") "رمز PIN غير صحيح" else "Incorrect PIN")
-                                        }
-                                    }
-                                }
-                            )
-                        } else {
-                            ChatRoomScreen(
+                        ChatRoomScreen(
                             vm = vm,
                             me = me,
                             conversation = currentConv,
@@ -639,30 +620,8 @@ private fun AuthenticatedRysalApp(
                             onSetChatToneUri = { toneUri ->
                                 scope.launch { app.preferencesManager.setChatToneUri(currentConv.id, toneUri) }
                             },
-                            isChatLocked = currentConv.id in prefs.chatLockedIds,
-                            onSetChatLocked = { locked ->
-                                if (locked && !prefs.chatPinConfigured) {
-                                    pinSetupConversationId = currentConv.id
-                                } else {
-                                    scope.launch {
-                                        app.preferencesManager.setChatLocked(currentConv.id, locked)
-                                        unlockedChatIds = if (locked) unlockedChatIds + currentConv.id else unlockedChatIds - currentConv.id
-                                    }
-                                }
-                            }
                         )
                         }
-                        if (pinSetupConversationId == currentConv.id) {
-                            ChatPinSetupDialog(
-                                isArabic = prefs.language == "ar",
-                                onDismiss = { pinSetupConversationId = null },
-                                onSave = { newPin ->
-                                    scope.launch {
-                                        app.preferencesManager.setChatPin(newPin)
-                                        app.preferencesManager.setChatLocked(currentConv.id, true)
-                                        unlockedChatIds = unlockedChatIds + currentConv.id
-                                        pinSetupConversationId = null
-                                    }
                                 }
                             )
                         }
