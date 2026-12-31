@@ -187,7 +187,7 @@ class RysalWebRtcSignalingTest {
             ownerUsername = "magdy",
             verifiedUids = setOf("vip_uid"),
             verifiedUsernames = setOf("vip_user"),
-            avatarByUid = mapOf("owner_magdy_uid" to "BASE64_OWNER"),
+            avatarByUid = mapOf("owner_magdy_uid" to "BASE64_OWNER", "vip_uid" to "BASE64_VIP"),
             avatarByUsername = mapOf("vip_user" to "BASE64_VIP")
         )
 
@@ -197,11 +197,12 @@ class RysalWebRtcSignalingTest {
         assertTrue(dir.isVerified("owner_magdy_uid"))
         assertEquals("BASE64_OWNER", dir.avatarFor("owner_magdy_uid"))
 
-        // Granted VIP user is verified (NOT original owner) and avatar falls back by username
+        // Granted VIP user is verified (NOT original owner); avatar lookup uses UID only.
         assertFalse(dir.isOriginalOwner("vip_uid", "vip_user"))
         assertTrue(dir.isVerified("vip_uid"))
         assertFalse(dir.isVerified(null, "@VIP_USER"))
-        assertEquals("BASE64_VIP", dir.avatarFor("unknown_uid", "vip_user"))
+        assertEquals("BASE64_VIP", dir.avatarFor("vip_uid", "vip_user"))
+            assertNull(dir.avatarFor("unknown_uid", "vip_user"))
 
         // Regular user is neither original owner nor verified
         assertFalse(dir.isOriginalOwner("regular_uid", "regular"))

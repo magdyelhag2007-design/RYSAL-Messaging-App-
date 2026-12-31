@@ -64,6 +64,7 @@ class RysalPeerDirectory(
     val state: StateFlow<PeerDirectoryState> = _state.asStateFlow()
 
     private val usernameListeners = mutableMapOf<String, ListenerRegistration>()
+    private val profileRequestVersions = mutableMapOf<String, Long>()
     private var verifiedRegListener: ListenerRegistration? = null
 
     fun startVerifiedListener() {
@@ -164,23 +165,72 @@ class RysalPeerDirectory(
 
     private fun applyUsernameDoc(snap: DocumentSnapshot, isOwnerDoc: Boolean) {
         if (!snap.exists()) return
-        val idx = snap.toObject(UsernameIndex::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return
-        val avatar = idx.avatarInline?.takeIf { it.isNotBlank() }
-        val cleanUname = normalizeUsername(idx.username.ifBlank { snap.id })
-        _state.update { cur ->
-            val nextAvatarUid = if (avatar != null) cur.avatarByUid + (idx.uid to avatar) else cur.avatarByUid
-            val nextAvatarUname = if (avatar != null) cur.avatarByUsername + (cleanUname to avatar) else cur.avatarByUsername
-            val nextNames = if (idx.displayName.isNotBlank()) cur.displayNameByUid + (idx.uid to idx.displayName) else cur.displayNameByUid
-            cur.copy(
-                ownerCard = if (
-                    cur.ownerUid.isNotBlank() &&
-                    idx.uid == cur.ownerUid &&
-                    cleanUname == cur.ownerUsername
-                ) idx else cur.ownerCard,
-                avatarByUid = nextAvatarUid,
-                avatarByUsername = nextAvatarUname,
-                displayNameByUid = nextNames
-            )
+
+        val idx = snap.toObject(
+            UsernameIndex::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        ) ?: return
+
+        if (idx.uid.isBlank()) return
+
+        val cleanUname = normalizeUsername(idx.username)
+        val documentUsername = normalizeUsername(snap.id)
+
+        // A username index must identify the same username as its document ID.
+        if (cleanUname.isBlank() || cleanUname != documentUsername) return
+
+        val requestVersion = synchronized(profileRequestVersions) {
+            val next = (profileRequestVersions[idx.uid] ?: 0L) + 1L
+            profileRequestVersions[idx.uid] = next
+            next
+        }
+
+        scope.launch {
+            try {
+                val userSnap = db.collection("users").document(idx.uid).get().await()
+                if (!userSnap.exists()) return@launch
+
+                val profileUid = userSnap.getString("uid").orEmpty()
+                val profileUsername = normalizeUsername(
+                    userSnap.getString("username").orEmpty()
+                )
+
+                // Accept profile data only when both immutable UID and current username match.
+                if (profileUid != idx.uid || profileUsername != cleanUname) return@launch
+
+                val avatar = userSnap.getString("avatarInline")
+                    ?.takeIf { it.isNotBlank() }
+                val displayName = userSnap.getString("displayName")
+                    ?.takeIf { it.isNotBlank() }
+
+                synchronized(profileRequestVersions) {
+                    if (profileRequestVersions[idx.uid] != requestVersion) return@launch
+
+                    _state.update { cur ->
+                        val stillCurrentOwner =
+                            cur.ownerUid == idx.uid && cur.ownerUsername == cleanUname
+
+                        cur.copy(
+                            ownerCard = if (stillCurrentOwner) idx.copy(
+                                avatarInline = avatar,
+                                displayName = displayName.orEmpty()
+                            ) else cur.ownerCard,
+                            avatarByUid = if (avatar != null) {
+                                cur.avatarByUid + (idx.uid to avatar)
+                            } else {
+                                cur.avatarByUid - idx.uid
+                            },
+                            displayNameByUid = if (displayName != null) {
+                                cur.displayNameByUid + (idx.uid to displayName)
+                            } else {
+                                cur.displayNameByUid - idx.uid
+                            }
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "Peer profile validation skipped for UID ${idx.uid}: ${e.message}")
+            }
         }
     }
 

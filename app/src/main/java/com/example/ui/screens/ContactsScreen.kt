@@ -186,7 +186,7 @@ fun ContactsScreen(
                             name = ownerCard.displayName,
                             size = 54.dp,
                             isOwnerBadge = true,
-                            avatarBase64 = ownerCard.avatarInline ?: peerDir.avatarFor(ownerCard.uid, ownerCard.username)
+                            avatarBase64 = peerDir.avatarFor(ownerCard.uid)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -361,7 +361,7 @@ fun ContactsScreen(
                                     name = result.displayName,
                                     size = 48.dp,
                                     isOwnerBadge = resIsOwner,
-                                    avatarBase64 = result.avatarInline ?: peerDir.avatarFor(result.uid, result.username)
+                                    avatarBase64 = peerDir.avatarFor(result.uid)
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

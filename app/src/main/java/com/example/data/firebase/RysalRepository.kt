@@ -101,8 +101,12 @@ class RysalRepository(
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
         db.collection("users").document(uid).snapshots()
             .map { snap ->
-                if (!snap.exists()) null
-                else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (!snap.exists()) {
+                    null
+                } else {
+                    snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.takeIf { it.uid == uid }
+                }
             }
             .catch { error ->
                 val fsError = generateSequence(error) { it.cause }
@@ -331,7 +335,6 @@ class RysalRepository(
 
                 val preservedAvatar = avatarInline
                     ?: userSnapshot.get("avatarInline")
-                    ?: oldIndexSnapshot.get("avatarInline")
 
                 if (preservedAvatar != null) {
                     indexPayload["avatarInline"] = preservedAvatar

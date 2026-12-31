@@ -229,8 +229,14 @@ class RysalSocialRepository(
     fun observeAllUsersForOwner(): Flow<List<UserProfile>> =
         db.collection("users").snapshots()
             .map { snap ->
-                snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                snap.documents.mapNotNull { document ->
+                    document.toObject(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.takeIf { profile ->
+                        profile.uid.isNotBlank() && profile.uid == document.id
+                    }
+                }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
             .catch { error ->
                 val fsError = generateSequence(error) { it.cause }
