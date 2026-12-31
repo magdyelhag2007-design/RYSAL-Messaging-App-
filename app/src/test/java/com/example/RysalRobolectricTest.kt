@@ -398,4 +398,15 @@ class RysalRobolectricTest {
         composeRule.onNodeWithTag("accept_searched_request_button").assertIsDisplayed()
         composeRule.onNodeWithTag("send_friend_request_button").assertDoesNotExist()
     }
+
+    @Test
+    fun google_sign_in_default_web_client_id_is_generated_from_google_services() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val projectId = ctx.getString(R.string.project_id)
+        val clientId = ctx.getString(R.string.default_web_client_id)
+        assertEquals("gen-lang-client-0704448319", projectId)
+        assertEquals("com.aistudio.rysal.mkrxqp", ctx.packageName)
+        assertTrue(clientId.endsWith(".apps.googleusercontent.com"))
+        assertTrue(clientId.startsWith("191118729947-"))
+    }
 }

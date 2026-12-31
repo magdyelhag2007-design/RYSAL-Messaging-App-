@@ -59,9 +59,9 @@ export KEY_PASSWORD=...
 ---
 
 ## 5. الأمان والخصوصية في المستودع
-- تم تحديث `.gitignore` لاستبعاد جميع المفاتيح الخاصة والملفات الحساسة (`*.jks`, `*.keystore*`, `debug.keystore.base64`, `.env`, `*.apk`, `*.zip`, `local.properties`, `service-account*.json`).
+- تم تحديث `.gitignore` لاستبعاد جميع المفاتيح الخاصة والملفات الحساسة (`*.jks`, `*.keystore*`, `debug.keystore.base64`, `.env`, `*.apk`, `*.zip`, `local.properties`, `service-account*.json`) مع السماح الصريح بـ `!app/google-services.json`.
 - **لا توجد أي أسرار أو كلمات مرور أو مفاتيح توقيع خاصة** داخل ملفات الكود أو الحزمة.
-- ملف `app/google-services.json` يحتوي فقط على إعدادات عميل Android القياسية (وليس مفتاح حساب خدمة).
+- ملف `app/google-services.json` يحتوي فقط على إعدادات عميل Android القياسية (وليس مفتاح حساب خدمة)، وهو لازم لتوليد `default_web_client_id` تلقائيًا عبر Google Services Plugin.
 - راجع ملف `.env.example` لإعداد متغيرات خادم TURN الاختيارية عبر Secrets أو متغيرات البيئة.
 - راجع `CHANGELOG.md` لقائمة التعديلات والإصلاحات في `v2.2.0`.
 
@@ -69,8 +69,9 @@ export KEY_PASSWORD=...
 
 ## 6. الرفع إلى GitHub وبناء Release تلقائيًا
 يحتوي المشروع على ملف Workflow جاهز في `.github/workflows/build-apk.yml`:
-1. اربط المشروع بمستودع GitHub عبر زر **GitHub** في AI Studio وادفع الكود النظيف.
-2. بعد الدفع، أنشئ Tag باسم `v2.2.0` وارفعه لتفعيل بناء **Debug APK** وإنشاء GitHub Release تلقائيًا:
+1. تأكد من وجود `app/google-services.json` في المستودع **أو** أضف محتواه (JSON خام أو Base64) كـ GitHub Actions Secret باسم **`GOOGLE_SERVICES_JSON`** في `Settings → Secrets and variables → Actions`.
+2. يفحص الـ Workflow تلقائيًا قبل تشغيل Gradle صحة JSON ومطابقة `project_id` و`package_name` (`com.aistudio.rysal.mkrxqp`) ووجود OAuth Web Client (`client_type = 3`)، ويتحقق أيضًا من توليد `default_web_client_id` قبل ترجمة Kotlin وبناء APK.
+3. بعد الدفع، أنشئ Tag باسم `v2.2.0` وارفعه لتفعيل بناء **Debug APK** وإنشاء GitHub Release تلقائيًا:
    ```bash
    git tag v2.2.0
    git push origin v2.2.0
