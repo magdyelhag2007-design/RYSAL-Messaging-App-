@@ -116,24 +116,49 @@ class RysalPeerDirectory(
         stories: List<Story>
     ) {
         val usernames = mutableSetOf<String>()
+        val peerUids = mutableSetOf<String>()
+
         if (myUsername.isNotBlank()) usernames.add(normalizeUsername(myUsername))
+
         conversations.forEach { conv ->
+            conv.memberUids
+                .filter { it.isNotBlank() && it != myUid }
+                .forEach { peerUids.add(it) }
+
             val peerUname = conv.peerUsername(myUid)
             if (peerUname.isNotBlank()) usernames.add(normalizeUsername(peerUname))
             conv.participantUsernames.values.forEach { u ->
                 if (u.isNotBlank()) usernames.add(normalizeUsername(u))
             }
         }
+
         contacts.forEach { c ->
-            if (c.friendUsername.isNotBlank()) usernames.add(normalizeUsername(c.friendUsername))
+            if (c.friendUid.isNotBlank() && c.friendUid != myUid) {
+                peerUids.add(c.friendUid)
+            }
+            if (c.friendUsername.isNotBlank()) {
+                usernames.add(normalizeUsername(c.friendUsername))
+            }
         }
+
         requests.forEach { r ->
+            if (r.fromUid.isNotBlank() && r.fromUid != myUid) peerUids.add(r.fromUid)
+            if (r.toUid.isNotBlank() && r.toUid != myUid) peerUids.add(r.toUid)
             if (r.fromUsername.isNotBlank()) usernames.add(normalizeUsername(r.fromUsername))
             if (r.toUsername.isNotBlank()) usernames.add(normalizeUsername(r.toUsername))
         }
+
         stories.forEach { s ->
-            if (s.authorUsername.isNotBlank()) usernames.add(normalizeUsername(s.authorUsername))
+            if (s.authorUid.isNotBlank() && s.authorUid != myUid) {
+                peerUids.add(s.authorUid)
+            }
+            if (s.authorUsername.isNotBlank()) {
+                usernames.add(normalizeUsername(s.authorUsername))
+            }
         }
+
+        peerUids.forEach { uid -> watchAvatar(uid) }
+
         val ownerU = _state.value.ownerUsername
         if (ownerU.isNotBlank()) usernames.add(ownerU)
 
@@ -170,11 +195,13 @@ class RysalPeerDirectory(
 
         val reg = db.collection("userAvatars").document(uid)
             .addSnapshotListener { snap, err ->
-                if (err != null || snap == null || !snap.exists()) {
-                    if (err != null) {
-                        Log.w(tag, "Avatar access unavailable for $uid: ${err.message}")
-                        avatarListeners.remove(uid)?.remove()
-                    }
+                if (err != null) {
+                    Log.w(tag, "Avatar access unavailable for $uid: ${err.message}")
+                    avatarListeners.remove(uid)
+                    return@addSnapshotListener
+                }
+                if (snap == null) return@addSnapshotListener
+                if (!snap.exists()) {
                     _state.update { current ->
                         current.copy(
                             avatarByUid = current.avatarByUid - uid,
