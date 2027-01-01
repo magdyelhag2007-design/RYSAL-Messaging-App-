@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,7 +100,10 @@ fun ContactsScreen(
     onOpenChat: (ContactEntry) -> Unit,
     onToggleBlock: (ContactEntry) -> Unit,
     onUnfriend: (ContactEntry) -> Unit,
-    peerDir: PeerDirectoryState = PeerDirectoryState()
+    peerDir: PeerDirectoryState = PeerDirectoryState(),
+    onCancelRequest: (FriendRequest) -> Unit = {},
+    busyActionIds: Set<String> = emptySet(),
+    onClearSearch: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
@@ -166,7 +172,7 @@ fun ContactsScreen(
         if (ownerCard != null && ownerCard.uid != me.uid) {
             item(key = "official_owner_card") {
                 val isFriendWithOwner = contacts.any { it.friendUid == ownerCard.uid }
-                val pendingToOwner = outgoing.any { it.toUid == ownerCard.uid }
+                val pendingToOwner = outgoing.firstOrNull { it.toUid == ownerCard.uid }
                 val incomingFromOwner = incoming.firstOrNull { it.fromUid == ownerCard.uid }
                 Surface(
                     modifier = Modifier
@@ -215,27 +221,56 @@ fun ContactsScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
-                            pendingToOwner -> Text(
-                                strings.pendingRequest,
-                                color = rysal.accentStrong,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            incomingFromOwner != null -> Button(
-                                onClick = { onRespondRequest(incomingFromOwner, true) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = Color.White)
-                            ) {
-                                Text(strings.accept, fontWeight = FontWeight.Bold)
+                            pendingToOwner != null -> {
+                                val busy = "req_${pendingToOwner.id}" in busyActionIds
+                                OutlinedButton(
+                                    onClick = { onCancelRequest(pendingToOwner) },
+                                    enabled = !busy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cancel_owner_request_button")
+                                ) {
+                                    if (busy) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = CrimsonDanger)
+                                    } else {
+                                        Text(strings.cancelRequest, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
-                            else -> Button(
-                                onClick = { onSendRequest(ownerCard) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = Color.White),
-                                modifier = Modifier.testTag("add_official_owner_button")
-                            ) {
-                                Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (strings.isArabic) "إضافة" else "Add", fontWeight = FontWeight.Bold)
+                            incomingFromOwner != null -> {
+                                val busy = "req_${incomingFromOwner.id}" in busyActionIds
+                                Button(
+                                    onClick = { onRespondRequest(incomingFromOwner, true) },
+                                    enabled = !busy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = Color.White),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(strings.accept, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            else -> {
+                                val busy = "send_${ownerCard.uid}" in busyActionIds
+                                Button(
+                                    onClick = { onSendRequest(ownerCard) },
+                                    enabled = !busy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = Color.White),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("add_official_owner_button")
+                                ) {
+                                    if (busy) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                    } else {
+                                        Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (strings.isArabic) "إضافة" else "Add", fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -287,7 +322,13 @@ fun ContactsScreen(
                         OutlinedTextField(
                             value = query,
                             onValueChange = {
-                                query = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '@' }.take(25)
+                                val sanitized = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '@' }.take(25)
+                                if (sanitized != query) {
+                                    query = sanitized
+                                    if (searchResult != null || searchMessage != null) {
+                                        onClearSearch()
+                                    }
+                                }
                             },
                             placeholder = { Text(strings.exactUsernameHint) },
                             leadingIcon = {
@@ -396,7 +437,7 @@ fun ContactsScreen(
                                     }
                                 }
                                 val alreadyFriend = contacts.any { it.friendUid == result.uid }
-                                val alreadyPending = outgoing.any { it.toUid == result.uid }
+                                val alreadyPending = outgoing.firstOrNull { it.toUid == result.uid }
                                 val alreadyIncoming = incoming.firstOrNull { it.fromUid == result.uid }
                                 when {
                                     result.uid == me.uid -> Text(
@@ -410,36 +451,66 @@ fun ContactsScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    alreadyPending -> Text(
-                                        strings.pendingRequest,
-                                        color = rysal.accentStrong,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    alreadyIncoming != null -> Button(
-                                        onClick = { onRespondRequest(alreadyIncoming, true) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = EmeraldOnline,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier.testTag("accept_searched_request_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(strings.accept, fontWeight = FontWeight.Bold)
+                                    alreadyPending != null -> {
+                                        val busy = "req_${alreadyPending.id}" in busyActionIds
+                                        OutlinedButton(
+                                            onClick = { onCancelRequest(alreadyPending) },
+                                            enabled = !busy,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.6f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("cancel_searched_request_button")
+                                        ) {
+                                            if (busy) {
+                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = CrimsonDanger)
+                                            } else {
+                                                Text(strings.cancelRequest, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
-                                    else -> Button(
-                                        onClick = { onSendRequest(result) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = GoldPrimary,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier.testTag("send_friend_request_button")
-                                    ) {
-                                        Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (strings.isArabic) "إضافة" else "Add", fontWeight = FontWeight.Bold)
+                                    alreadyIncoming != null -> {
+                                        val busy = "req_${alreadyIncoming.id}" in busyActionIds
+                                        Button(
+                                            onClick = { onRespondRequest(alreadyIncoming, true) },
+                                            enabled = !busy,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = EmeraldOnline,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("accept_searched_request_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.accept, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    else -> {
+                                        val busy = "send_${result.uid}" in busyActionIds
+                                        Button(
+                                            onClick = { onSendRequest(result) },
+                                            enabled = !busy,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = GoldPrimary,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("send_friend_request_button")
+                                        ) {
+                                            if (busy) {
+                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                            } else {
+                                                Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (strings.isArabic) "إضافة" else "Add", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -487,15 +558,18 @@ fun ContactsScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val reqIsOwner = peerDir.isOriginalOwner(req.fromUid, req.fromUsername)
-                        val reqIsVer = peerDir.isVerified(req.fromUid, req.fromUsername)
+                        val fromFreshUsername = peerDir.usernameFor(req.fromUid, req.fromUsername)
+                        val fromFreshName = peerDir.displayNameFor(req.fromUid, req.fromDisplayName)
+                        val reqIsOwner = peerDir.isOriginalOwner(req.fromUid, fromFreshUsername)
+                        val reqIsVer = peerDir.isVerified(req.fromUid, fromFreshUsername)
                         LuxuryAvatar(
-                            name = req.fromDisplayName,
+                            name = fromFreshName,
                             size = 48.dp,
                             isOwnerBadge = reqIsOwner,
-                            avatarBase64 = peerDir.avatarFor(req.fromUid, req.fromUsername)
+                            avatarBase64 = peerDir.avatarFor(req.fromUid, fromFreshUsername)
                         )
                         Spacer(Modifier.width(12.dp))
+                        val reqBusy = "req_${req.id}" in busyActionIds
                         Column(modifier = Modifier.weight(1f)) {
                             if (reqIsOwner) {
                                 OriginalOwnerLabel(label = if (strings.isArabic) "المالك الأصلي" else "Original Owner")
@@ -503,7 +577,7 @@ fun ContactsScreen(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    req.fromDisplayName,
+                                    fromFreshName,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -511,13 +585,14 @@ fun ContactsScreen(
                                 if (reqIsVer) VerifiedBlueTick(size = 16.dp)
                             }
                             Text(
-                                "@${req.fromUsername}",
+                                "@$fromFreshUsername",
                                 color = rysal.accent,
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
                         IconButton(
                             onClick = { onRespondRequest(req, true) },
+                            enabled = !reqBusy,
                             modifier = Modifier.testTag("accept_request_${req.id}")
                         ) {
                             Box(
@@ -527,10 +602,18 @@ fun ContactsScreen(
                                     .background(EmeraldOnline.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Check, contentDescription = strings.accept, tint = EmeraldOnline, modifier = Modifier.size(20.dp))
+                                if (reqBusy) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = EmeraldOnline)
+                                } else {
+                                    Icon(Icons.Rounded.Check, contentDescription = strings.accept, tint = EmeraldOnline, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
-                        IconButton(onClick = { onRespondRequest(req, false) }) {
+                        IconButton(
+                            onClick = { onRespondRequest(req, false) },
+                            enabled = !reqBusy,
+                            modifier = Modifier.testTag("reject_request_${req.id}")
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -584,32 +667,54 @@ fun ContactsScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val outIsOwner = peerDir.isOriginalOwner(req.toUid, req.toUsername)
-                        val outIsVer = peerDir.isVerified(req.toUid, req.toUsername)
+                        val outFreshUsername = peerDir.usernameFor(req.toUid, req.toUsername)
+                        val outFreshName = peerDir.displayNameFor(req.toUid, req.toDisplayName)
+                        val outIsOwner = peerDir.isOriginalOwner(req.toUid, outFreshUsername)
+                        val outIsVer = peerDir.isVerified(req.toUid, outFreshUsername)
                         LuxuryAvatar(
-                            name = req.toDisplayName,
+                            name = outFreshName,
                             size = 44.dp,
                             isOwnerBadge = outIsOwner,
-                            avatarBase64 = peerDir.avatarFor(req.toUid, req.toUsername)
+                            avatarBase64 = peerDir.avatarFor(req.toUid, outFreshUsername)
                         )
                         Spacer(Modifier.width(12.dp))
+                        val outBusy = "req_${req.id}" in busyActionIds
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(req.toDisplayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(outFreshName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                 if (outIsVer) VerifiedBlueTick(size = 15.dp)
                             }
-                            Text("@${req.toUsername}", color = rysal.accent, style = MaterialTheme.typography.labelSmall)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = rysal.searchPillBg
-                        ) {
+                            Text("@$outFreshUsername", color = rysal.accent, style = MaterialTheme.typography.labelSmall)
                             Text(
                                 text = strings.pendingRequest,
-                                color = rysal.accentStrong,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                color = rysal.bubbleMeta,
+                                style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                        OutlinedButton(
+                            onClick = { onCancelRequest(req) },
+                            enabled = !outBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("cancel_outgoing_request_${req.id}")
+                        ) {
+                            if (outBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CrimsonDanger
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.cancelRequest,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(modifier = Modifier.padding(start = 72.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
@@ -671,13 +776,15 @@ fun ContactsScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val frIsOwner = peerDir.isOriginalOwner(contact.friendUid, contact.friendUsername)
-                        val frIsVer = peerDir.isVerified(contact.friendUid, contact.friendUsername)
+                        val frFreshUsername = peerDir.usernameFor(contact.friendUid, contact.friendUsername)
+                        val frFreshName = peerDir.displayNameFor(contact.friendUid, contact.friendDisplayName)
+                        val frIsOwner = peerDir.isOriginalOwner(contact.friendUid, frFreshUsername)
+                        val frIsVer = peerDir.isVerified(contact.friendUid, frFreshUsername)
                         LuxuryAvatar(
-                            name = contact.friendDisplayName,
+                            name = frFreshName,
                             size = 50.dp,
                             isOwnerBadge = frIsOwner,
-                            avatarBase64 = peerDir.avatarFor(contact.friendUid, contact.friendUsername)
+                            avatarBase64 = peerDir.avatarFor(contact.friendUid, frFreshUsername)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -687,7 +794,7 @@ fun ContactsScreen(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = contact.friendDisplayName,
+                                    text = frFreshName,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -696,7 +803,7 @@ fun ContactsScreen(
                                 if (frIsVer) VerifiedBlueTick(size = 16.dp)
                             }
                             Text(
-                                text = "@${contact.friendUsername}" + if (isBlocked) " • محظور" else "",
+                                text = "@$frFreshUsername" + if (isBlocked) " • محظور" else "",
                                 color = if (isBlocked) CrimsonDanger else rysal.accent,
                                 style = MaterialTheme.typography.labelSmall
                             )

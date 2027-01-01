@@ -39,7 +39,14 @@ data class AppPreferences(
     val callTranslateLang: String = "ar",
     val chatToneUris: Map<String, String> = emptyMap(),
     val chatMutedUntilMs: Map<String, Long> = emptyMap(),
-    val lastOpenedAppMs: Long = 0L
+    val lastOpenedAppMs: Long = 0L,
+    // Phase 4: RYSAL Touch & eye-comfort preferences
+    val reduceMotion: Boolean = false,
+    val chatSoundsEnabled: Boolean = true,
+    val reactionEffectsEnabled: Boolean = true,
+    val showTypingIndicator: Boolean = true,
+    val chatCustomizations: Map<String, String> = emptyMap(),
+    val lastReadMarkers: Map<String, String> = emptyMap()
 ) {
     fun isChatMutedNow(convId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val until = chatMutedUntilMs[convId] ?: return false
@@ -71,6 +78,13 @@ class PreferencesManager(private val context: Context) {
         val CHAT_TONES_JSON = stringPreferencesKey("chat_tones_json")
         val CHAT_MUTE_JSON = stringPreferencesKey("chat_mute_until_json")
         val LAST_OPENED_MS = longPreferencesKey("last_opened_app_ms")
+        // Phase 4 keys
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val CHAT_SOUNDS = booleanPreferencesKey("chat_sounds_enabled")
+        val REACTION_EFFECTS = booleanPreferencesKey("reaction_effects_enabled")
+        val SHOW_TYPING_INDICATOR = booleanPreferencesKey("show_typing_indicator")
+        val CHAT_CUSTOMIZATIONS_JSON = stringPreferencesKey("chat_customizations_json")
+        val LAST_READ_MARKERS_JSON = stringPreferencesKey("last_read_markers_json")
     }
 
     val preferences: Flow<AppPreferences> = context.rysalPrefs.data.map { prefs ->
@@ -103,7 +117,13 @@ class PreferencesManager(private val context: Context) {
             callTranslateLang = prefs[Keys.CALL_TRANSLATE_LANG] ?: "ar",
             chatToneUris = decodeStringMap(prefs[Keys.CHAT_TONES_JSON]),
             chatMutedUntilMs = decodeLongMap(prefs[Keys.CHAT_MUTE_JSON]),
-            lastOpenedAppMs = prefs[Keys.LAST_OPENED_MS] ?: 0L
+            lastOpenedAppMs = prefs[Keys.LAST_OPENED_MS] ?: 0L,
+            reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
+            chatSoundsEnabled = prefs[Keys.CHAT_SOUNDS] ?: true,
+            reactionEffectsEnabled = prefs[Keys.REACTION_EFFECTS] ?: true,
+            showTypingIndicator = prefs[Keys.SHOW_TYPING_INDICATOR] ?: true,
+            chatCustomizations = decodeStringMap(prefs[Keys.CHAT_CUSTOMIZATIONS_JSON]),
+            lastReadMarkers = decodeStringMap(prefs[Keys.LAST_READ_MARKERS_JSON])
         )
     }
 
@@ -124,6 +144,10 @@ class PreferencesManager(private val context: Context) {
     suspend fun setCallNoiseSuppression(enabled: Boolean) { context.rysalPrefs.edit { it[Keys.CALL_NOISE_SUPP] = enabled } }
     suspend fun setCallTranslateLang(lang: String) { context.rysalPrefs.edit { it[Keys.CALL_TRANSLATE_LANG] = lang } }
     suspend fun markAppOpened(tsMs: Long = System.currentTimeMillis()) { context.rysalPrefs.edit { it[Keys.LAST_OPENED_MS] = tsMs } }
+    suspend fun setReduceMotion(enabled: Boolean) { context.rysalPrefs.edit { it[Keys.REDUCE_MOTION] = enabled } }
+    suspend fun setChatSoundsEnabled(enabled: Boolean) { context.rysalPrefs.edit { it[Keys.CHAT_SOUNDS] = enabled } }
+    suspend fun setReactionEffectsEnabled(enabled: Boolean) { context.rysalPrefs.edit { it[Keys.REACTION_EFFECTS] = enabled } }
+    suspend fun setShowTypingIndicator(enabled: Boolean) { context.rysalPrefs.edit { it[Keys.SHOW_TYPING_INDICATOR] = enabled } }
 
     suspend fun setChatToneUri(convId: String, toneUri: String?) {
         context.rysalPrefs.edit { prefs ->
@@ -141,6 +165,21 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun setChatCustomizationRaw(convId: String, encoded: String?) {
+        context.rysalPrefs.edit { prefs ->
+            val map = decodeStringMap(prefs[Keys.CHAT_CUSTOMIZATIONS_JSON]).toMutableMap()
+            if (encoded.isNullOrBlank()) map.remove(convId) else map[convId] = encoded
+            prefs[Keys.CHAT_CUSTOMIZATIONS_JSON] = encodeStringMap(map)
+        }
+    }
+
+    suspend fun setLastReadMarkerRaw(convId: String, encoded: String?) {
+        context.rysalPrefs.edit { prefs ->
+            val map = decodeStringMap(prefs[Keys.LAST_READ_MARKERS_JSON]).toMutableMap()
+            if (encoded.isNullOrBlank()) map.remove(convId) else map[convId] = encoded
+            prefs[Keys.LAST_READ_MARKERS_JSON] = encodeStringMap(map)
+        }
+    }
 
     suspend fun setTurnConfig(url: String, username: String, credential: String) {
         context.rysalPrefs.edit {

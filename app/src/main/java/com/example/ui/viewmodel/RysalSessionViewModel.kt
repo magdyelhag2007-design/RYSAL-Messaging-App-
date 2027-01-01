@@ -18,6 +18,7 @@ import com.example.data.model.FriendRequest
 import com.example.data.model.MessageType
 import com.example.data.model.OwnerLock
 import com.example.data.model.PrivacyLevel
+import com.example.data.model.StarredMessageItem
 import com.example.data.model.Story
 import com.example.data.model.SystemConfig
 import com.example.data.model.UiState
@@ -26,6 +27,9 @@ import com.example.data.model.UserSession
 import com.example.data.model.UsernameIndex
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,12 +37,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 import com.example.data.firebase.RysalPhase2Repository
+import com.example.data.firebase.RysalPhase4Repository
+import com.example.data.firebase.UserChatPrefsDoc
+import com.example.data.local.MessageReminderEntity
 import com.example.data.model.CallScheduleStatus
+import com.example.data.model.ChatCustomization
+import com.example.data.model.ChatLastReadMarker
 import com.example.data.model.GroupJoinRequest
 import com.example.data.model.GroupPoll
 import com.example.data.model.GroupTopic
@@ -49,11 +60,24 @@ class RysalSessionViewModel(
     val socialRepo: RysalSocialRepository,
     val currentUserId: String,
     val appVersionCode: Long = 1L,
-    val phase2Repo: RysalPhase2Repository? = null
+    val phase2Repo: RysalPhase2Repository? = null,
+    val phase4Repo: RysalPhase4Repository? = null
 ) : ViewModel() {
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
+
+    // Phase 4: Per-user synced chat preferences (customization + last-read divider)
+    val chatPrefs: StateFlow<Map<String, UserChatPrefsDoc>> = (phase4Repo?.observeAllChatPrefs(currentUserId)
+        ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
+        .catch { emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    // Phase 4: Local Room + AlarmManager message reminders
+    val reminders: StateFlow<List<MessageReminderEntity>> = (phase4Repo?.observeAllReminders()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val ownerLockState: StateFlow<UiState<OwnerLock?>> = repo.observeOwnerLock()
         .map<OwnerLock?, UiState<OwnerLock?>> { UiState.Success(it) }
@@ -69,11 +93,35 @@ class RysalSessionViewModel(
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    private var lastKnownConversations: List<Conversation> = emptyList()
     val conversations: StateFlow<List<Conversation>> = repo.observeConversations(currentUserId)
+        .map { list ->
+            lastKnownConversations = list
+            list
+        }
         .catch { e ->
             if (isPureCancellation(e)) throw e
             Log.w("RysalVM", "conversations error", e)
-            emit(emptyList())
+            if (lastKnownConversations.isNotEmpty()) {
+                emit(lastKnownConversations)
+            } else {
+                val cached = repo.getCachedConversations().map { c ->
+                    Conversation(
+                        id = c.id,
+                        type = c.type,
+                        memberUids = listOf(currentUserId),
+                        title = c.title,
+                        lastMessageText = c.lastMessageText,
+                        lastMessageType = c.lastMessageType,
+                        lastMessageAt = if (c.lastMessageAtMs > 0L) com.google.firebase.Timestamp(java.util.Date(c.lastMessageAtMs)) else null,
+                        pinnedBy = if (c.pinned) listOf(currentUserId) else emptyList(),
+                        archivedBy = if (c.archived) listOf(currentUserId) else emptyList(),
+                        mutedBy = if (c.muted) listOf(currentUserId) else emptyList(),
+                        unreadCounts = mapOf(currentUserId to c.unreadCount.toLong())
+                    )
+                }
+                emit(cached)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -119,9 +167,26 @@ class RysalSessionViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val totalUnreadCount: StateFlow<Long> = conversations
+        .map { list -> list.sumOf { it.unreadCountFor(currentUserId) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0L)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val starredMessages: StateFlow<List<StarredMessageItem>> = conversations
+        .flatMapLatest { convs -> repo.observeStarredMessages(currentUserId, convs) }
+        .catch { e ->
+            if (isPureCancellation(e)) throw e
+            Log.w("RysalVM", "starredMessages error", e)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val drafts: StateFlow<Map<String, String>> = (phase2Repo?.observeAllDrafts() ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    private val _busyFriendActionIds = MutableStateFlow<Set<String>>(emptySet())
+    val busyFriendActionIds: StateFlow<Set<String>> = _busyFriendActionIds.asStateFlow()
 
     // Search state (EXACT @username ONLY)
     private val _searchLoading = MutableStateFlow(false)
@@ -186,12 +251,18 @@ class RysalSessionViewModel(
         }
     }
 
+    private var searchJob: Job? = null
+    private val searchSeq = AtomicInteger(0)
+
     fun searchExactUsername(raw: String) {
-        viewModelScope.launch {
+        searchJob?.cancel()
+        val seq = searchSeq.incrementAndGet()
+        searchJob = viewModelScope.launch {
             _searchLoading.value = true
             _searchMessage.value = null
             _searchResult.value = null
             val res = repo.findUserByExactUsername(raw)
+            if (searchSeq.get() != seq) return@launch
             _searchLoading.value = false
             res.onFailure {
                 _searchMessage.value = it.localizedMessage ?: "خطأ في البحث"
@@ -206,23 +277,55 @@ class RysalSessionViewModel(
     }
 
     fun clearSearch() {
+        searchJob?.cancel()
+        searchSeq.incrementAndGet()
+        _searchLoading.value = false
         _searchResult.value = null
         _searchMessage.value = null
     }
 
     fun sendFriendRequest(me: UserProfile, target: UsernameIndex) {
+        val actionKey = "send_${target.uid}"
+        if (actionKey in _busyFriendActionIds.value) return
         viewModelScope.launch {
-            repo.sendFriendRequest(me, target)
-                .onSuccess { notify("تم إرسال طلب الصداقة إلى @${target.username}") }
-                .onFailure { notify(extractFirestoreErrorMessage(it, "تعذر إرسال الطلب")) }
+            _busyFriendActionIds.update { it + actionKey }
+            try {
+                repo.sendFriendRequest(me, target)
+                    .onSuccess { notify("تم إرسال طلب الصداقة إلى @${target.username}") }
+                    .onFailure { notify(extractFirestoreErrorMessage(it, "تعذر إرسال الطلب")) }
+            } finally {
+                _busyFriendActionIds.update { it - actionKey }
+            }
+        }
+    }
+
+    fun cancelFriendRequest(request: FriendRequest) {
+        val actionKey = "req_${request.id}"
+        if (actionKey in _busyFriendActionIds.value) return
+        viewModelScope.launch {
+            _busyFriendActionIds.update { it + actionKey }
+            try {
+                repo.cancelFriendRequest(request)
+                    .onSuccess { notify("تم إلغاء طلب الصداقة إلى @${request.toUsername}") }
+                    .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّر إلغاء الطلب")) }
+            } finally {
+                _busyFriendActionIds.update { it - actionKey }
+            }
         }
     }
 
     fun respondRequest(request: FriendRequest, accept: Boolean) {
+        val actionKey = "req_${request.id}"
+        if (actionKey in _busyFriendActionIds.value) return
         viewModelScope.launch {
-            repo.respondToFriendRequest(request, accept)
-                .onSuccess { notify(if (accept) "تمت إضافة @${request.fromUsername}" else "تم رفض الطلب") }
-                .onFailure { notify(extractFirestoreErrorMessage(it, "فشل تحديث الطلب")) }
+            _busyFriendActionIds.update { it + actionKey }
+            try {
+                repo.respondToFriendRequest(request, accept)
+                    .onSuccess { notify(if (accept) "تمت إضافة @${request.fromUsername}" else "تم رفض الطلب") }
+                    .onFailure { notify(extractFirestoreErrorMessage(it, "فشل تحديث الطلب")) }
+            } finally {
+                _busyFriendActionIds.update { it - actionKey }
+            }
         }
     }
 
@@ -236,10 +339,17 @@ class RysalSessionViewModel(
     }
 
     fun unfriend(contact: ContactEntry) {
+        val actionKey = "unfriend_${contact.friendUid}"
+        if (actionKey in _busyFriendActionIds.value) return
         viewModelScope.launch {
-            repo.removeContact(contact.friendUid)
-                .onSuccess { notify("تم إلغاء الصداقة") }
-                .onFailure { notify(extractFirestoreErrorMessage(it, "فشل الحذف")) }
+            _busyFriendActionIds.update { it + actionKey }
+            try {
+                repo.removeContact(contact.friendUid)
+                    .onSuccess { notify("تم إلغاء الصداقة") }
+                    .onFailure { notify(extractFirestoreErrorMessage(it, "فشل الحذف")) }
+            } finally {
+                _busyFriendActionIds.update { it - actionKey }
+            }
         }
     }
 
@@ -322,8 +432,53 @@ class RysalSessionViewModel(
                 topicId = topicId,
                 isAnnouncement = isAnnouncement
             )
-            res.onFailure {
-                notify("تم حفظ الرسالة محليًا — اضغط إعادة المحاولة أو انتظر عودة الإنترنت")
+            res.onFailure { err ->
+                if (err is IllegalArgumentException) {
+                    notify(err.message ?: "تعذّر التحقق من المرفق قبل الإرسال")
+                } else {
+                    notify("تم حفظ الرسالة محليًا — اضغط إعادة المحاولة أو انتظر عودة الإنترنت")
+                }
+            }.onSuccess {
+                phase2Repo?.clearDraft(conv.id)
+            }
+        }
+    }
+
+    fun sendMessageWithId(
+        messageId: String,
+        conv: Conversation,
+        me: UserProfile,
+        text: String,
+        type: MessageType,
+        mediaInlineData: String? = null,
+        voiceDurationSec: Long? = null,
+        waveform: List<Int>? = null,
+        attachmentName: String? = null,
+        attachmentMime: String? = null,
+        attachmentSizeBytes: Long? = null,
+        topicId: String? = null
+    ) {
+        viewModelScope.launch {
+            val res = repo.enqueueAndSendMessage(
+                conv = conv,
+                me = me,
+                text = text,
+                type = type,
+                mediaInlineData = mediaInlineData,
+                voiceDurationSec = voiceDurationSec,
+                waveform = waveform,
+                attachmentName = attachmentName,
+                attachmentMime = attachmentMime,
+                attachmentSizeBytes = attachmentSizeBytes,
+                existingMessageId = messageId,
+                topicId = topicId
+            )
+            res.onFailure { err ->
+                if (err is IllegalArgumentException) {
+                    notify(err.message ?: "تعذّر التحقق من المرفق قبل الإرسال")
+                } else {
+                    notify("تم حفظ المرفق محليًا — اضغط إعادة المحاولة أو انتظر عودة الإنترنت")
+                }
             }.onSuccess {
                 phase2Repo?.clearDraft(conv.id)
             }
@@ -341,6 +496,22 @@ class RysalSessionViewModel(
     fun markDeliveredAndRead(convId: String, msgs: List<ChatMessage>) {
         viewModelScope.launch {
             repo.markMessagesDeliveredAndRead(convId, msgs, markRead = true)
+        }
+    }
+
+    fun resetUnreadCount(convId: String) {
+        viewModelScope.launch {
+            repo.resetUnreadCount(convId)
+        }
+    }
+
+    fun toggleStarMessage(convId: String, msg: ChatMessage) {
+        viewModelScope.launch {
+            repo.toggleStarMessage(convId, msg)
+                .onSuccess { starred ->
+                    notify(if (starred) "تم تمييز الرسالة بنجمة" else "تم إلغاء تمييز الرسالة")
+                }
+                .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّر تحديث النجمة")) }
         }
     }
 
@@ -388,6 +559,14 @@ class RysalSessionViewModel(
             }
             onComplete(result.isSuccess)
         }
+    }
+
+    suspend fun changeUsername(rawNewUsername: String): Result<String> {
+        val result = repo.changeUsername(rawNewUsername)
+        result.onSuccess { cleanNew ->
+            notify("تم تغيير اسم المستخدم إلى @$cleanNew")
+        }
+        return result
     }
 
     fun updatePrivacy(lastSeen: PrivacyLevel, photo: PrivacyLevel, stories: PrivacyLevel) {
@@ -686,6 +865,77 @@ class RysalSessionViewModel(
             repo.deleteGroup(conv)
                 .onSuccess { notify("تم حذف المجموعة"); onDeleted() }
                 .onFailure { notify(extractFirestoreErrorMessage(it, "فشل الحذف")) }
+        }
+    }
+
+    // Phase 4: Message of the Day
+    fun setMessageOfTheDay(conv: Conversation, text: String, authorName: String) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.setMessageOfTheDay(conv, text, authorName)
+                .onSuccess {
+                    if (text.isBlank()) notify("تم حذف رسالة اليوم")
+                    else notify("تم تحديث رسالة اليوم")
+                }
+                .onFailure { notify(extractFirestoreErrorMessage(it, "فشل تحديث رسالة اليوم")) }
+        }
+    }
+
+    // Phase 4: Chat Customization
+    fun saveChatCustomization(conversationId: String, customization: ChatCustomization) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.saveChatCustomization(conversationId, customization)
+                .onSuccess { notify("تم حفظ تخصيص المحادثة") }
+                .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّر حفظ التخصيص")) }
+        }
+    }
+
+    fun resetChatCustomization(conversationId: String) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.resetChatCustomization(conversationId)
+                .onSuccess { notify("تمت استعادة النمط الافتراضي") }
+                .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّرت الاستعادة")) }
+        }
+    }
+
+    // Phase 4: Last Read Marker
+    fun saveLastReadMarker(conversationId: String, marker: ChatLastReadMarker) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.saveLastReadMarker(conversationId, marker)
+        }
+    }
+
+    // Phase 4: Reminders
+    fun upsertReminder(
+        context: android.content.Context,
+        id: String? = null,
+        conversationId: String,
+        conversationTitle: String,
+        messageId: String,
+        messageSnippet: String,
+        note: String,
+        triggerAtMs: Long
+    ) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.upsertReminder(context, id, conversationId, conversationTitle, messageId, messageSnippet, note, triggerAtMs)
+                .onSuccess { (_, scheduled) ->
+                    if (scheduled) notify("تم جدولة التذكير بنجاح")
+                    else notify("تم حفظ التذكير محليًا")
+                }
+                .onFailure { notify("تعذّر حفظ التذكير") }
+        }
+    }
+
+    fun deleteReminder(context: android.content.Context, reminderId: String) {
+        val p4 = phase4Repo ?: return
+        viewModelScope.launch {
+            p4.deleteReminder(context, reminderId)
+                .onSuccess { notify("تم حذف التذكير") }
+                .onFailure { notify("تعذّر حذف التذكير") }
         }
     }
 

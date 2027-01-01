@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -27,18 +29,24 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forward
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +75,7 @@ import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldMuted
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.LocalRysalColors
+import com.example.ui.theme.StarMutedAccent
 
 @Composable
 fun ChatDateHeaderPill(label: String) {
@@ -120,7 +130,16 @@ fun MessageBubbleItem(
     onJumpToReply: (String) -> Unit = {},
     onOpenEditHistory: () -> Unit = {},
     showEditHistoryLink: Boolean = true,
-    onSuspiciousTap: (title: String, details: String, url: String?) -> Unit = { _, _, _ -> }
+    onSuspiciousTap: (title: String, details: String, url: String?) -> Unit = { _, _, _ -> },
+    onToggleStar: () -> Unit = {},
+    playbackPositionMs: Int = 0,
+    playbackDurationMs: Int = 0,
+    onSeekTo: (Int) -> Unit = {},
+    onOpenAttachment: (ChatMessage) -> Unit = {},
+    customOutgoingBg: Color? = null,
+    customOutgoingFg: Color? = null,
+    customBorder: Color? = null,
+    onRemind: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
@@ -132,15 +151,16 @@ fun MessageBubbleItem(
         bottomStart = if (isMine) 18.dp else 4.dp,
         bottomEnd = if (isMine) 4.dp else 18.dp
     )
-    val bubbleBg = if (isMine) rysal.bubbleOutgoing else rysal.bubbleIncoming
-    val textColor = if (isMine) rysal.bubbleOutgoingText else rysal.bubbleIncomingText
+    val bubbleBg = if (isMine) (customOutgoingBg ?: rysal.bubbleOutgoing) else rysal.bubbleIncoming
+    val textColor = if (isMine) (customOutgoingFg ?: rysal.bubbleOutgoingText) else rysal.bubbleIncomingText
     val borderColor = when {
         msg.pinned -> rysal.accentStrong
-        isMine -> rysal.bubbleOutgoingBorder
+        isMine -> (customBorder ?: rysal.bubbleOutgoingBorder)
         else -> rysal.bubbleIncomingBorder
     }
     val isPureImage = msg.messageType == MessageType.IMAGE &&
         !msg.mediaInlineData.isNullOrBlank() &&
+        msg.text.isBlank() &&
         !msg.deletedForAll &&
         msg.replyToText.isNullOrBlank() &&
         !msg.forwarded &&
@@ -197,13 +217,31 @@ fun MessageBubbleItem(
                         if (bmp != null) {
                             AsyncImage(
                                 model = bmp,
-                                contentDescription = "Photo",
+                                contentDescription = if (strings.isArabic) "صورة" else "Photo",
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(220.dp)
                                     .clip(RoundedCornerShape(14.dp)),
                                 contentScale = ContentScale.Crop
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Rounded.BrokenImage, null, tint = rysal.bubbleMeta, modifier = Modifier.size(32.dp))
+                                    Text(
+                                        if (strings.isArabic) "تعذّر عرض الصورة" else "Image unavailable",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = rysal.bubbleMeta
+                                    )
+                                }
+                            }
                         }
                         // Sleek WhatsApp-style floating timestamp scrim over image corner
                         Row(
@@ -222,6 +260,9 @@ fun MessageBubbleItem(
                         ) {
                             if (msg.pinned) {
                                 Icon(Icons.Rounded.PushPin, null, tint = GoldBright, modifier = Modifier.size(11.dp))
+                            }
+                            if (msg.isStarredBy(myUid)) {
+                                Icon(Icons.Rounded.Star, contentDescription = strings.starredMessages, tint = StarMutedAccent, modifier = Modifier.size(11.dp))
                             }
                             Text(
                                 text = formatTimeShort(msg.createdAt?.toDate()),
@@ -320,38 +361,66 @@ fun MessageBubbleItem(
                                     msg = msg,
                                     isPlaying = isPlaying,
                                     playbackSpeed = playbackSpeed,
+                                    playbackPositionMs = playbackPositionMs,
+                                    playbackDurationMs = playbackDurationMs,
                                     onPlayToggle = onPlayToggle,
-                                    onCycleSpeed = onCycleSpeed
+                                    onCycleSpeed = onCycleSpeed,
+                                    onSeekTo = onSeekTo
                                 )
                             }
 
                             msg.messageType == MessageType.IMAGE && !msg.mediaInlineData.isNullOrBlank() -> {
                                 val bmp = remember(msg.mediaInlineData) { MediaHelper.decodeBase64Bitmap(msg.mediaInlineData) }
-                                if (bmp != null) {
-                                    AsyncImage(
-                                        model = bmp,
-                                        contentDescription = "Photo",
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(205.dp)
-                                            .clip(RoundedCornerShape(12.dp)),
-                                        contentScale = ContentScale.Crop
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (bmp != null) {
+                                        AsyncImage(
+                                            model = bmp,
+                                            contentDescription = if (strings.isArabic) "صورة" else "Photo",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(205.dp)
+                                                .clip(RoundedCornerShape(12.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(120.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.BrokenImage, null, tint = rysal.bubbleMeta, modifier = Modifier.size(30.dp))
+                                        }
+                                    }
+                                    if (msg.text.isNotBlank()) {
+                                        Text(
+                                            text = msg.text,
+                                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 21.sp),
+                                            color = textColor
+                                        )
+                                    }
                                 }
                             }
 
                             msg.messageType == MessageType.FILE || msg.messageType == MessageType.VIDEO -> {
+                                val ext = remember(msg.attachmentName) {
+                                    com.example.data.media.MediaValidation.extractExtension(msg.attachmentName).uppercase()
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (isMine) rysal.chatQuoteBgOutgoing else rysal.chatQuoteBgIncoming)
-                                        .padding(10.dp),
+                                        .clickable { if (!selectionMode) onOpenAttachment(msg) else onToggleSelect() }
+                                        .padding(10.dp)
+                                        .testTag("attachment_card_${msg.id}"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(44.dp)
                                             .clip(CircleShape)
                                             .background(rysal.accentSoftBg),
                                         contentAlignment = Alignment.Center
@@ -374,11 +443,24 @@ fun MessageBubbleItem(
                                         )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = MediaHelper.formatFileSize(msg.attachmentSizeBytes ?: 0L),
+                                            text = buildString {
+                                                if (ext.isNotEmpty()) append("$ext • ")
+                                                append(MediaHelper.formatFileSize(msg.attachmentSizeBytes ?: 0L))
+                                                if (msg.messageType == MessageType.VIDEO && (msg.voiceDurationSec ?: 0L) > 0L) {
+                                                    append(" • ${formatVoiceDuration(msg.voiceDurationSec ?: 0L)}")
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = rysal.bubbleMeta
                                         )
                                     }
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = if (msg.messageType == MessageType.VIDEO) Icons.Rounded.PlayArrow else Icons.Rounded.OpenInNew,
+                                        contentDescription = if (strings.isArabic) "فتح المرفق" else "Open attachment",
+                                        tint = rysal.accentStrong,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
 
@@ -386,11 +468,18 @@ fun MessageBubbleItem(
                                 val suspiciousLinks = remember(msg.text) {
                                     com.example.data.security.SecurityGuard.analyzeLinksInText(msg.text)
                                 }
+                                val safePreview = remember(msg.text) {
+                                    com.example.data.model.LinkPreviewHelper.firstPreview(msg.text)
+                                }
                                 Text(
                                     text = msg.text,
                                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
                                     color = textColor
                                 )
+                                if (safePreview != null && !msg.deletedForAll) {
+                                    Spacer(Modifier.height(6.dp))
+                                    SafeLinkPreviewCard(preview = safePreview)
+                                }
                                 if (suspiciousLinks.isNotEmpty()) {
                                     val first = suspiciousLinks.first()
                                     Spacer(Modifier.height(6.dp))
@@ -471,6 +560,14 @@ fun MessageBubbleItem(
                                     modifier = Modifier.size(11.dp)
                                 )
                             }
+                            if (msg.isStarredBy(myUid) && !msg.deletedForAll) {
+                                Icon(
+                                    Icons.Rounded.Star,
+                                    contentDescription = strings.starredMessages,
+                                    tint = StarMutedAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                             if (msg.edited) {
                                 Text(
                                     text = if (showEditHistoryLink && msg.editHistory.isNotEmpty()) "${strings.editedLabel} ↺" else strings.editedLabel,
@@ -542,6 +639,27 @@ fun MessageBubbleItem(
                     text = { Text(if (strings.isArabic) "إعادة توجيه" else "Forward") },
                     onClick = { menuOpen = false; onForward() }
                 )
+                val isStarred = msg.isStarredBy(myUid)
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            null,
+                            tint = StarMutedAccent
+                        )
+                    },
+                    text = { Text(if (isStarred) strings.unstarMessage else strings.starMessage) },
+                    onClick = { menuOpen = false; onToggleStar() },
+                    modifier = Modifier.testTag("msg_menu_star")
+                )
+                if (onRemind != null && !msg.deletedForAll) {
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Alarm, null, tint = rysal.accent) },
+                        text = { Text(strings.reminderAction) },
+                        onClick = { menuOpen = false; onRemind() },
+                        modifier = Modifier.testTag("msg_menu_remind")
+                    )
+                }
                 DropdownMenuItem(
                     leadingIcon = { Icon(Icons.Rounded.PushPin, null, tint = rysal.accent) },
                     text = { Text(if (msg.pinned) (if (strings.isArabic) "إلغاء التثبيت" else "Unpin") else (if (strings.isArabic) "تثبيت" else "Pin")) },
@@ -631,14 +749,19 @@ private fun VoiceNoteBubbleContent(
     msg: ChatMessage,
     isPlaying: Boolean,
     playbackSpeed: Float,
+    playbackPositionMs: Int = 0,
+    playbackDurationMs: Int = 0,
     onPlayToggle: () -> Unit,
-    onCycleSpeed: () -> Unit
+    onCycleSpeed: () -> Unit,
+    onSeekTo: (Int) -> Unit = {}
 ) {
     val rysal = LocalRysalColors.current
     val bars = remember(msg.waveform) {
         val raw = msg.waveform?.take(22)?.ifEmpty { null }
         raw ?: listOf(28L, 52L, 40L, 76L, 64L, 35L, 84L, 58L, 44L, 72L, 48L, 30L, 66L, 80L, 50L, 38L, 62L, 42L)
     }
+    val totalMs = if (isPlaying && playbackDurationMs > 0) playbackDurationMs else ((msg.voiceDurationSec ?: 0L) * 1000L).toInt()
+    val progressFrac = if (isPlaying && totalMs > 0) (playbackPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     Row(
         modifier = Modifier
@@ -646,7 +769,6 @@ private fun VoiceNoteBubbleContent(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Circular Gold Play/Pause Button (48dp touch target)
         IconButton(onClick = onPlayToggle) {
             Box(
                 modifier = Modifier
@@ -672,9 +794,10 @@ private fun VoiceNoteBubbleContent(
                 horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val activeCount = (bars.size * progressFrac).toInt()
                 bars.forEachIndexed { idx, h ->
                     val frac = (h.coerceIn(14L, 100L) / 100f)
-                    val active = isPlaying && idx < (bars.size * 0.6f).toInt()
+                    val active = isPlaying && idx <= activeCount
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -687,14 +810,32 @@ private fun VoiceNoteBubbleContent(
                     )
                 }
             }
-            Spacer(Modifier.height(3.dp))
+            if (isPlaying && totalMs > 0) {
+                Slider(
+                    value = playbackPositionMs.toFloat().coerceIn(0f, totalMs.toFloat()),
+                    onValueChange = { onSeekTo(it.toInt()) },
+                    valueRange = 0f..totalMs.toFloat(),
+                    modifier = Modifier.fillMaxWidth().height(20.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = rysal.accentStrong,
+                        activeTrackColor = rysal.accentStrong,
+                        inactiveTrackColor = rysal.accent.copy(alpha = 0.25f)
+                    )
+                )
+            } else {
+                Spacer(Modifier.height(3.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatVoiceDuration(msg.voiceDurationSec ?: 0L),
+                    text = if (isPlaying && playbackPositionMs > 0) {
+                        "${formatVoiceDuration((playbackPositionMs / 1000).toLong())} / ${formatVoiceDuration((totalMs / 1000).toLong())}"
+                    } else {
+                        formatVoiceDuration(msg.voiceDurationSec ?: 0L)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = rysal.bubbleMeta
                 )
@@ -702,6 +843,7 @@ private fun VoiceNoteBubbleContent(
                     shape = RoundedCornerShape(10.dp),
                     color = rysal.accentSoftBg,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onCycleSpeed)
                 ) {
@@ -712,7 +854,7 @@ private fun VoiceNoteBubbleContent(
                             fontWeight = FontWeight.Bold
                         ),
                         color = rysal.accentStrong,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }

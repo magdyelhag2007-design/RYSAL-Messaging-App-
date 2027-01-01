@@ -28,29 +28,6 @@ service cloud.firestore {
       return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]+$');
     }
 
-    function userProfilePath(uid) {
-      return /databases/$(database)/documents/users/$(uid);
-    }
-    function usernameIndexPath(username) {
-      return /databases/$(database)/documents/usernames/$(username);
-    }
-    function profileAfterHasUsername(uid, username) {
-      return existsAfter(userProfilePath(uid)) &&
-        getAfter(userProfilePath(uid)).data.uid == uid &&
-        getAfter(userProfilePath(uid)).data.username == username;
-    }
-    function usernameIndexAfterBelongsTo(uid, username) {
-      return existsAfter(usernameIndexPath(username)) &&
-        getAfter(usernameIndexPath(username)).data.uid == uid &&
-        getAfter(usernameIndexPath(username)).data.username == username;
-    }
-    function oldUsernameIndexRemoved(uid, username) {
-      return exists(usernameIndexPath(username)) &&
-        get(usernameIndexPath(username)).data.uid == uid &&
-        !existsAfter(usernameIndexPath(username));
-    }
-
-
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -127,8 +104,7 @@ service cloud.firestore {
         (data.accountStatus == 'ACTIVE' || data.accountStatus == 'SUSPENDED' || data.accountStatus == 'BANNED') &&
         (data.privacyLastSeen == 'EVERYONE' || data.privacyLastSeen == 'FRIENDS' || data.privacyLastSeen == 'SPECIFIC' || data.privacyLastSeen == 'NOBODY') &&
         (!('privacyLastSeenAllowUids' in data) || (data.privacyLastSeenAllowUids is list && data.privacyLastSeenAllowUids.size() <= 200)) &&
-        (data.privacyPhoto == 'EVERYONE' || data.privacyPhoto == 'FRIENDS' || data.privacyPhoto == 'SPECIFIC' || data.privacyPhoto == 'NOBODY') &&
-    (!('privacyPhotoAllowUids' in data) || (data.privacyPhotoAllowUids is list && data.privacyPhotoAllowUids.size() <= 200)) &&
+        (data.privacyPhoto == 'EVERYONE' || data.privacyPhoto == 'FRIENDS' || data.privacyPhoto == 'NOBODY') &&
         (data.privacyStories == 'EVERYONE' || data.privacyStories == 'FRIENDS' || data.privacyStories == 'SPECIFIC' || data.privacyStories == 'NOBODY') &&
         (!('privacyStoriesAllowUids' in data) || (data.privacyStoriesAllowUids is list && data.privacyStoriesAllowUids.size() <= 200)) &&
         (!('privacyMessages' in data) || data.privacyMessages == 'EVERYONE' || data.privacyMessages == 'FRIENDS' || data.privacyMessages == 'NOBODY') &&
@@ -185,28 +161,27 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidConversation(data) {
+    function isValidConversationBase(data) {
       return (data.type == 'DIRECT' || data.type == 'GROUP') &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
         data.memberUids[0] is string &&
-        data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 &&
-        data.adminUids[0] is string &&
-        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
-        data.title is string && data.title.size() <= 80 &&
-        data.description is string && data.description.size() <= 300 &&
-        data.inviteCode is string && data.inviteCode.size() <= 64 &&
-        data.participantNames is map &&
-        data.participantUsernames is map &&
-        data.lastMessageText is string && data.lastMessageText.size() <= 240 &&
-        (data.lastMessageType == 'TEXT' || data.lastMessageType == 'VOICE' || data.lastMessageType == 'IMAGE' || data.lastMessageType == 'VIDEO' || data.lastMessageType == 'FILE' || data.lastMessageType == 'SYSTEM') &&
-        data.lastMessageSenderUid is string && data.lastMessageSenderUid.size() <= 128 &&
-        isValidTimestamp(data.lastMessageAt) &&
+        (!('adminUids' in data) || (data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 && data.adminUids[0] is string)) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 80)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 64)) &&
+        (!('participantNames' in data) || data.participantNames is map) &&
+        (!('participantUsernames' in data) || data.participantUsernames is map) &&
+        (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 240)) &&
+        (!('lastMessageType' in data) || data.lastMessageType in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE', 'SYSTEM']) &&
+        (!('lastMessageSenderUid' in data) || (data.lastMessageSenderUid is string && data.lastMessageSenderUid.size() <= 128)) &&
+        (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
         (!('pinnedMessageId' in data) || data.pinnedMessageId == null || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
         (!('typingUid' in data) || data.typingUid == null || (data.typingUid is string && data.typingUid.size() <= 128)) &&
         (!('typingUpdatedAt' in data) || data.typingUpdatedAt == null || isValidTimestamp(data.typingUpdatedAt)) &&
-        data.archivedBy is list && data.archivedBy.size() <= 50 &&
-        data.mutedBy is list && data.mutedBy.size() <= 50 &&
-        data.pinnedBy is list && data.pinnedBy.size() <= 50 &&
+        (!('archivedBy' in data) || (data.archivedBy is list && data.archivedBy.size() <= 50)) &&
+        (!('mutedBy' in data) || (data.mutedBy is list && data.mutedBy.size() <= 50)) &&
+        (!('pinnedBy' in data) || (data.pinnedBy is list && data.pinnedBy.size() <= 50)) &&
         (!('disappearingTtlSec' in data) || (data.disappearingTtlSec is int && data.disappearingTtlSec >= 0 && data.disappearingTtlSec <= 2592000)) &&
         (!('permMembersCanSend' in data) || data.permMembersCanSend is bool) &&
         (!('permMembersCanEditInfo' in data) || data.permMembersCanEditInfo is bool) &&
@@ -215,7 +190,13 @@ service cloud.firestore {
         (!('permAntiSpamEnabled' in data) || data.permAntiSpamEnabled is bool) &&
         (!('topicList' in data) || (data.topicList is list && data.topicList.size() <= 30)) &&
         (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 500)) &&
-        isValidTimestamp(data.createdAt) &&
+        (!('motdText' in data) || (data.motdText is string && data.motdText.size() <= 240)) &&
+        (!('motdAuthorUid' in data) || (data.motdAuthorUid is string && data.motdAuthorUid.size() <= 128)) &&
+        (!('motdAuthorName' in data) || (data.motdAuthorName is string && data.motdAuthorName.size() <= 60)) &&
+        (!('motdUpdatedAt' in data) || data.motdUpdatedAt == null || isValidTimestamp(data.motdUpdatedAt)) &&
+        (!('lastMessageId' in data) || data.lastMessageId == null || (data.lastMessageId is string && data.lastMessageId.size() <= 128)) &&
+        (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 50)) &&
+        (!('createdAt' in data) || isValidTimestamp(data.createdAt)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -251,6 +232,7 @@ service cloud.firestore {
         (!('reactionNames' in data) || (data.reactionNames is map && data.reactionNames.size() <= 50)) &&
         (!('topicId' in data) || data.topicId == null || (data.topicId is string && data.topicId.size() <= 64)) &&
         (!('isAnnouncement' in data) || data.isAnnouncement is bool) &&
+        (!('starredBy' in data) || (data.starredBy is map && data.starredBy.size() <= 50)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -347,13 +329,6 @@ service cloud.firestore {
       allow update: if isOwner() &&
         isValidOwnerLock(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
-    (
-      incoming().ownerUsername == existing().ownerUsername ||
-      (
-        profileAfterHasUsername(request.auth.uid, incoming().ownerUsername) &&
-        usernameIndexAfterBelongsTo(request.auth.uid, incoming().ownerUsername)
-      )
-    ) &&
         incoming().establishedAt == existing().establishedAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerUsername', 'registrationOpen', 'updatedAt']);
       allow delete: if false;
@@ -392,22 +367,14 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().username == usernameLower &&
         incoming().keys().hasAll(['uid', 'username', 'displayName', 'bio', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'createdAt', 'updatedAt']) &&
         isValidUsernameIndex(incoming()) &&
         (
           (!ownerLockExists() && isDesignatedOwnerEmail()) ||
           (ownerLockExists() && get(ownerLockPath()).data.registrationOpen == true) ||
           isOwner() ||
-        (
-          exists(userProfilePath(request.auth.uid)) &&
-          get(userProfilePath(request.auth.uid)).data.username is string &&
-          get(userProfilePath(request.auth.uid)).data.username != usernameLower &&
-          profileAfterHasUsername(request.auth.uid, usernameLower) &&
-          oldUsernameIndexRemoved(
-            request.auth.uid,
-            get(userProfilePath(request.auth.uid)).data.username
-          )
-        )
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.username == usernameLower)
         );
       allow update: if isSignedIn() &&
         isValidUsername(usernameLower) &&
@@ -415,24 +382,9 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().username == existing().username &&
         incoming().createdAt == existing().createdAt &&
-        !('avatarInline' in incoming()) &&
         isValidUsernameIndex(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarInline', 'updatedAt']);
-      allow delete: if isSignedIn() &&
-      (
-        isOwner() ||
-        (
-          existing().uid == request.auth.uid &&
-          existsAfter(userProfilePath(request.auth.uid)) &&
-          getAfter(userProfilePath(request.auth.uid)).data.uid == request.auth.uid &&
-          getAfter(userProfilePath(request.auth.uid)).data.username is string &&
-          getAfter(userProfilePath(request.auth.uid)).data.username != usernameLower &&
-          usernameIndexAfterBelongsTo(
-            request.auth.uid,
-            getAfter(userProfilePath(request.auth.uid)).data.username
-          )
-        )
-      );
+      allow delete: if isSignedIn() && (existing().uid == request.auth.uid || isOwner());
     }
 
     // 6. USERS: Multi-user isolation + strict server-verified OWNER lock
@@ -444,7 +396,7 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().accountStatus == 'ACTIVE' &&
         incoming().keys().hasAll(['uid', 'username', 'displayName', 'bio', 'role', 'accountStatus', 'privacyLastSeen', 'privacyPhoto', 'privacyStories', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'role', 'accountStatus', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyPhotoAllowUids', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'role', 'accountStatus', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
         (
           (incoming().role == 'OWNER' && isAfterOwner()) ||
@@ -455,17 +407,10 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().role == existing().role &&
         incoming().createdAt == existing().createdAt &&
-    (
-      incoming().username == existing().username ||
-      (
-        usernameIndexAfterBelongsTo(userId, incoming().username) &&
-        oldUsernameIndexRemoved(userId, existing().username)
-      )
-    ) &&
         (
           (isOwnerOf(userId) &&
             incoming().accountStatus == existing().accountStatus &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarInline', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyPhotoAllowUids', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarInline', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'updatedAt'])) ||
           (isOwner() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt']))
         );
@@ -521,73 +466,59 @@ service cloud.firestore {
           (
             isOwnerOf(userId) ||
             (
+              // Peer can add themselves ONLY inside the exact atomic transaction transitioning a PENDING request -> ACCEPTED
               request.auth.uid == friendUid &&
               incoming().relation == 'FRIEND' &&
-              existsAfter(/databases/$(database)/documents/friend_requests/$(userId + '_' + friendUid)) &&
+              exists(/databases/$(database)/documents/friend_requests/$(userId + '_' + friendUid)) &&
+              get(/databases/$(database)/documents/friend_requests/$(userId + '_' + friendUid)).data.status == 'PENDING' &&
               getAfter(/databases/$(database)/documents/friend_requests/$(userId + '_' + friendUid)).data.status == 'ACCEPTED'
             )
           );
         allow update: if isValidId(friendUid) &&
-          isOwnerOf(userId) &&
+          isSignedIn() &&
           isValidContactEntry(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().friendUid == existing().friendUid &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['friendUsername', 'friendDisplayName', 'relation', 'updatedAt']);
-        allow delete: if isValidId(friendUid) && isOwnerOf(userId);
-      }
-    }
-
-    // Private profile avatars: access follows the owner's photo privacy.
-    match /userAvatars/{uid} {
-      allow get: if isValidId(uid) && (
-        isOwnerOf(uid) ||
-        isOwner() ||
-        (
-          isSignedIn() &&
-          exists(userProfilePath(uid)) &&
           (
-            get(userProfilePath(uid)).data.privacyPhoto == 'EVERYONE' ||
-            (
-              get(userProfilePath(uid)).data.privacyPhoto == 'SPECIFIC' &&
-              ('privacyPhotoAllowUids' in get(userProfilePath(uid)).data) &&
-              request.auth.uid in get(userProfilePath(uid)).data.privacyPhotoAllowUids
-            ) ||
-            (
-              get(userProfilePath(uid)).data.privacyPhoto == 'FRIENDS' &&
-              exists(/databases/$(database)/documents/users/$(uid)/contacts/$(request.auth.uid)) &&
-              exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(uid)) &&
-              get(/databases/$(database)/documents/users/$(uid)/contacts/$(request.auth.uid)).data.relation == 'FRIEND' &&
-              get(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(uid)).data.relation == 'FRIEND'
-            )
+            (isOwnerOf(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['friendUsername', 'friendDisplayName', 'relation', 'updatedAt'])) ||
+            (request.auth.uid == friendUid &&
+              incoming().relation == existing().relation &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['friendUsername', 'friendDisplayName', 'updatedAt']) &&
+              exists(/databases/$(database)/documents/usernames/$(incoming().friendUsername)) &&
+              get(/databases/$(database)/documents/usernames/$(incoming().friendUsername)).data.uid == request.auth.uid)
+          );
+        allow delete: if isValidId(friendUid) && isSignedIn() && (
+          isOwnerOf(userId) ||
+          (
+            // Peer ending a mutual friendship atomically: MUST delete own FRIEND doc in the same commit,
+            // and can NEVER delete the other user's BLOCKED record.
+            request.auth.uid == friendUid &&
+            resource != null &&
+            existing().relation == 'FRIEND' &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(userId)).data.relation == 'FRIEND' &&
+            !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(userId))
           )
-        )
-      );
-      allow list: if false;
+        );
+      }
 
-      allow create: if isValidId(uid) &&
-        isOwnerOf(uid) &&
-        incoming().keys().hasAll(['uid', 'imageBase64', 'revision', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'imageBase64', 'revision', 'updatedAt']) &&
-        incoming().uid == uid &&
-        incoming().imageBase64 is string &&
-        incoming().imageBase64.size() <= 120000 &&
-        incoming().revision is int &&
-        incoming().revision >= 0 &&
-        isValidTimestamp(incoming().updatedAt);
-
-      allow update: if isValidId(uid) &&
-        isOwnerOf(uid) &&
-        incoming().uid == existing().uid &&
-        incoming().uid == uid &&
-        incoming().imageBase64 is string &&
-        incoming().imageBase64.size() <= 120000 &&
-        incoming().revision is int &&
-        incoming().revision > existing().revision &&
-        isValidTimestamp(incoming().updatedAt) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['imageBase64', 'revision', 'updatedAt']);
-
-      allow delete: if false;
+      // Phase 4: Per-user synced chat customization & last-read divider (strictly owner-only, even OWNER cannot read peers!)
+      match /chat_prefs/{conversationId} {
+        allow get: if isValidId(conversationId) && isOwnerOf(userId);
+        allow list: if isOwnerOf(userId);
+        allow create, update: if isValidId(conversationId) &&
+          isOwnerOf(userId) &&
+          incoming().keys().hasAll(['wallpaperId', 'bubbleId', 'lastReadMessageId', 'lastReadAtMs', 'updatedAt']) &&
+          incoming().keys().hasOnly(['wallpaperId', 'bubbleId', 'lastReadMessageId', 'lastReadAtMs', 'updatedAt']) &&
+          incoming().wallpaperId is string && incoming().wallpaperId.size() >= 1 && incoming().wallpaperId.size() <= 40 &&
+          incoming().bubbleId is string && incoming().bubbleId.size() >= 1 && incoming().bubbleId.size() <= 40 &&
+          incoming().lastReadMessageId is string && incoming().lastReadMessageId.size() <= 128 &&
+          incoming().lastReadAtMs is int && incoming().lastReadAtMs >= 0 &&
+          isValidTimestamp(incoming().updatedAt);
+        allow delete: if isValidId(conversationId) && isOwnerOf(userId);
+      }
     }
 
     // 7. FRIEND REQUESTS: Deterministic ID {fromUid}_{toUid} prevents duplicates
@@ -602,25 +533,70 @@ service cloud.firestore {
       allow create: if isValidId(requestId) &&
         isSignedIn() &&
         incoming().fromUid == request.auth.uid &&
+        incoming().fromUid != incoming().toUid &&
         incoming().status == 'PENDING' &&
         requestId == (incoming().fromUid + '_' + incoming().toUid) &&
         incoming().keys().hasAll(['fromUid', 'toUid', 'fromUsername', 'fromDisplayName', 'toUsername', 'toDisplayName', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['fromUid', 'toUid', 'fromUsername', 'fromDisplayName', 'toUsername', 'toDisplayName', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
-        isValidFriendRequest(incoming());
+        isValidFriendRequest(incoming()) &&
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(incoming().toUid)) &&
+        (!exists(/databases/$(database)/documents/friend_requests/$(incoming().toUid + '_' + incoming().fromUid)) ||
+          get(/databases/$(database)/documents/friend_requests/$(incoming().toUid + '_' + incoming().fromUid)).data.status in ['REJECTED', 'CANCELLED']);
+      function isAllowedFriendRequestUpdate(dk) {
+        return (
+          // Recipient accepts or rejects a PENDING request ONLY (cannot touch sender/peer identity or names)
+          (request.auth.uid == existing().toUid &&
+            existing().status == 'PENDING' &&
+            (incoming().status == 'ACCEPTED' || incoming().status == 'REJECTED') &&
+            dk.hasOnly(['status', 'updatedAt'])) ||
+          // Sender cancels a PENDING request ONLY
+          (request.auth.uid == existing().fromUid &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'CANCELLED' &&
+            dk.hasOnly(['status', 'updatedAt'])) ||
+          // Intentional safe resend ONLY from REJECTED or CANCELLED (NEVER from ACCEPTED!), verifying any changed usernames & no active reverse request
+          (request.auth.uid == existing().fromUid &&
+            (existing().status == 'REJECTED' || existing().status == 'CANCELLED') &&
+            incoming().status == 'PENDING' &&
+            dk.hasOnly(['status', 'fromUsername', 'fromDisplayName', 'toUsername', 'toDisplayName', 'updatedAt']) &&
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(existing().toUid)) &&
+            (!('fromUsername' in dk) || (
+              exists(/databases/$(database)/documents/usernames/$(incoming().fromUsername)) &&
+              get(/databases/$(database)/documents/usernames/$(incoming().fromUsername)).data.uid == request.auth.uid)) &&
+            (!('toUsername' in dk) || (
+              exists(/databases/$(database)/documents/usernames/$(incoming().toUsername)) &&
+              get(/databases/$(database)/documents/usernames/$(incoming().toUsername)).data.uid == existing().toUid)) &&
+            (!exists(/databases/$(database)/documents/friend_requests/$(existing().toUid + '_' + existing().fromUid)) ||
+              get(/databases/$(database)/documents/friend_requests/$(existing().toUid + '_' + existing().fromUid)).data.status in ['REJECTED', 'CANCELLED'])) ||
+          // Sender username/displayName propagation (status unchanged)
+          (request.auth.uid == existing().fromUid &&
+            incoming().status == existing().status &&
+            dk.hasOnly(['fromUsername', 'fromDisplayName', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/usernames/$(incoming().fromUsername)) &&
+            get(/databases/$(database)/documents/usernames/$(incoming().fromUsername)).data.uid == request.auth.uid) ||
+          // Recipient username/displayName propagation (status unchanged)
+          (request.auth.uid == existing().toUid &&
+            incoming().status == existing().status &&
+            dk.hasOnly(['toUsername', 'toDisplayName', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/usernames/$(incoming().toUsername)) &&
+            get(/databases/$(database)/documents/usernames/$(incoming().toUsername)).data.uid == request.auth.uid)
+        );
+      }
       allow update: if isValidId(requestId) &&
         isSignedIn() &&
-        isValidFriendRequest(incoming()) &&
         incoming().fromUid == existing().fromUid &&
         incoming().toUid == existing().toUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-        (
-          (request.auth.uid == existing().toUid && existing().status == 'PENDING' && (incoming().status == 'ACCEPTED' || incoming().status == 'REJECTED')) ||
-          (request.auth.uid == existing().fromUid && existing().status == 'PENDING' && incoming().status == 'CANCELLED') ||
-          (request.auth.uid == existing().fromUid && existing().status != 'PENDING' && incoming().status == 'PENDING')
-        );
-      allow delete: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().memberUids;
+        isAllowedFriendRequestUpdate(incoming().diff(existing()).affectedKeys()) &&
+        isValidFriendRequest(incoming());
+      // Allow deleting an ACCEPTED request ONLY when caller is ending/removing the friendship in the same commit
+      allow delete: if isValidId(requestId) &&
+        isSignedIn() &&
+        resource != null &&
+        existing().status == 'ACCEPTED' &&
+        request.auth.uid in existing().memberUids &&
+        !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(existing().fromUid == request.auth.uid ? existing().toUid : existing().fromUid));
     }
 
     // 8. CONVERSATIONS & MESSAGES: Strict membership isolation (even OWNER cannot spy!)
@@ -637,27 +613,111 @@ service cloud.firestore {
         request.auth.uid in incoming().memberUids &&
         request.auth.uid in incoming().adminUids &&
         incoming().keys().hasAll(['type', 'memberUids', 'adminUids', 'ownerUid', 'title', 'description', 'inviteCode', 'participantNames', 'participantUsernames', 'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageAt', 'archivedBy', 'mutedBy', 'pinnedBy', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['type', 'memberUids', 'adminUids', 'ownerUid', 'title', 'description', 'inviteCode', 'participantNames', 'participantUsernames', 'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageAt', 'pinnedMessageId', 'typingUid', 'typingUpdatedAt', 'archivedBy', 'mutedBy', 'pinnedBy', 'disappearingTtlSec', 'permMembersCanSend', 'permMembersCanEditInfo', 'permMembersCanAddMembers', 'permRequireJoinApproval', 'permAntiSpamEnabled', 'topicList', 'announcementText', 'createdAt', 'updatedAt']) &&
-        isValidConversation(incoming());
-      allow update: if isValidId(conversationId) &&
-        isSignedIn() &&
-        request.auth.uid in existing().memberUids &&
-        isValidConversation(incoming()) &&
-        incoming().type == existing().type &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageAt', 'pinnedMessageId', 'typingUid', 'typingUpdatedAt', 'archivedBy', 'mutedBy', 'pinnedBy', 'participantNames', 'participantUsernames', 'updatedAt']) ||
-          (existing().type == 'DIRECT' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['disappearingTtlSec', 'updatedAt'])) ||
-          (existing().type == 'GROUP' && request.auth.uid in existing().adminUids &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'inviteCode', 'memberUids', 'adminUids', 'participantNames', 'participantUsernames', 'disappearingTtlSec', 'permMembersCanSend', 'permMembersCanEditInfo', 'permMembersCanAddMembers', 'permRequireJoinApproval', 'permAntiSpamEnabled', 'topicList', 'announcementText', 'updatedAt'])) ||
-          (existing().type == 'GROUP' &&
-            ('permMembersCanEditInfo' in existing()) && existing().permMembersCanEditInfo == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt'])) ||
-          (existing().type == 'GROUP' && !(request.auth.uid in incoming().memberUids) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'adminUids', 'updatedAt']))
+        incoming().keys().hasOnly(['type', 'memberUids', 'adminUids', 'ownerUid', 'title', 'description', 'inviteCode', 'participantNames', 'participantUsernames', 'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageAt', 'lastMessageId', 'unreadCounts', 'pinnedMessageId', 'typingUid', 'typingUpdatedAt', 'archivedBy', 'mutedBy', 'pinnedBy', 'disappearingTtlSec', 'permMembersCanSend', 'permMembersCanEditInfo', 'permMembersCanAddMembers', 'permRequireJoinApproval', 'permAntiSpamEnabled', 'topicList', 'announcementText', 'motdText', 'motdAuthorUid', 'motdAuthorName', 'motdUpdatedAt', 'createdAt', 'updatedAt']) &&
+        (incoming().type != 'DIRECT' || (incoming().memberUids.size() == 2 && incoming().memberUids[0] != incoming().memberUids[1])) &&
+        isValidConversationBase(incoming());
+      function onlySelfToggle(newL, oldL, uid) {
+        return newL is list && newL.size() <= 50 && (
+          (!(uid in oldL) && (uid in newL) && newL.size() == oldL.size() + 1 && newL.hasAll(oldL)) ||
+          ((uid in oldL) && !(uid in newL) && oldL.size() == newL.size() + 1 && oldL.hasAll(newL))
         );
+      }
+      function isValidConvSender(d, e, dk, uid, convId) {
+        return d.get('lastMessageSenderUid', '') == uid &&
+          (!('lastMessageText' in dk) || (d.get('lastMessageText', null) is string && d.lastMessageText.size() <= 240)) &&
+          (!('lastMessageType' in dk) || d.get('lastMessageType', '') in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE', 'SYSTEM']) &&
+          (!('lastMessageAt' in dk) || isValidTimestamp(d.get('lastMessageAt', null))) &&
+          (!('lastMessageId' in dk) || d.get('lastMessageId', null) == null || (d.lastMessageId is string && d.lastMessageId.size() <= 128)) &&
+          (!('unreadCounts' in dk) || (
+            d.get('unreadCounts', null) is map && d.unreadCounts.size() <= 50 &&
+            d.unreadCounts.get(uid, 0) == 0 &&
+            d.get('lastMessageId', null) is string &&
+            d.lastMessageId != e.get('lastMessageId', null) &&
+            !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(d.lastMessageId)) &&
+            existsAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(d.lastMessageId)) &&
+            (e.type != 'DIRECT' || e.memberUids.size() != 2 || (
+              (e.memberUids[0] == uid && d.unreadCounts.get(e.memberUids[1], 0) == e.get('unreadCounts', {}).get(e.memberUids[1], 0) + 1) ||
+              (e.memberUids[1] == uid && d.unreadCounts.get(e.memberUids[0], 0) == e.get('unreadCounts', {}).get(e.memberUids[0], 0) + 1)
+            ))
+          )) &&
+          (d.get('lastMessageId', null) == null ||
+            existsAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(d.lastMessageId)));
+      }
+      function canUpdateGroupConv(d, e, dk, uid) {
+        return ('memberUids' in dk && d.get('memberUids', null) is list && !(uid in d.memberUids)) ? (
+          dk.hasOnly(['memberUids', 'adminUids', 'updatedAt']) &&
+          e.memberUids.hasAll(d.memberUids) &&
+          d.memberUids.size() == e.memberUids.size() - 1 &&
+          d.memberUids.size() >= 1 &&
+          d.memberUids.hasAll(d.get('adminUids', [])) &&
+          (e.get('adminUids', []).hasAll(d.get('adminUids', [])) ||
+            (e.get('adminUids', []).size() == 1 && uid in e.get('adminUids', []) && d.get('adminUids', []).size() == 1))
+        ) : (uid in e.get('adminUids', [])) ? (
+          dk.hasOnly(['title', 'description', 'inviteCode', 'memberUids', 'adminUids', 'participantNames', 'participantUsernames', 'disappearingTtlSec', 'permMembersCanSend', 'permMembersCanEditInfo', 'permMembersCanAddMembers', 'permRequireJoinApproval', 'permAntiSpamEnabled', 'topicList', 'announcementText', 'motdText', 'motdAuthorUid', 'motdAuthorName', 'motdUpdatedAt', 'updatedAt']) &&
+          d.get('memberUids', null) is list && d.memberUids.size() >= 1 && d.memberUids.size() <= 50 &&
+          (!('ownerUid' in e) || e.ownerUid in d.memberUids) &&
+          d.get('adminUids', []) is list && d.get('adminUids', []).size() >= 1 && d.get('adminUids', []).size() <= 20 &&
+          (!('disappearingTtlSec' in dk) || (d.get('disappearingTtlSec', null) is int && d.disappearingTtlSec >= 0 && d.disappearingTtlSec <= 2592000)) &&
+          (!('motdText' in dk) || (d.get('motdText', null) is string && d.motdText.size() <= 240)) &&
+          (!('motdAuthorUid' in dk) || d.get('motdAuthorUid', '') in ['', uid]) &&
+          (!('motdAuthorName' in dk) || (d.get('motdAuthorName', null) is string && d.motdAuthorName.size() <= 60)) &&
+          (!('motdUpdatedAt' in dk) || d.get('motdUpdatedAt', null) == null || isValidTimestamp(d.motdUpdatedAt))
+        ) : ('participantNames' in dk || 'participantUsernames' in dk) ? (
+          dk.hasOnly(['participantNames', 'participantUsernames', 'updatedAt']) &&
+          (!('participantNames' in dk) || (d.get('participantNames', null) is map && d.participantNames.diff(e.get('participantNames', {})).affectedKeys().hasOnly([uid]))) &&
+          (!('participantUsernames' in dk) || (d.get('participantUsernames', null) is map && d.participantUsernames.diff(e.get('participantUsernames', {})).affectedKeys().hasOnly([uid])))
+        ) : (
+          e.get('permMembersCanEditInfo', false) == true &&
+          dk.hasOnly(['title', 'description', 'updatedAt']) &&
+          (!('title' in dk) || (d.get('title', null) is string && d.title.size() <= 80)) &&
+          (!('description' in dk) || (d.get('description', null) is string && d.description.size() <= 300))
+        );
+      }
+      function canUpdateConv(d, e, uid, convId) {
+        let dk = d.diff(e).affectedKeys();
+        return d.get('type', null) == e.get('type', null) &&
+          d.get('ownerUid', null) == e.get('ownerUid', null) &&
+          d.get('createdAt', null) == e.get('createdAt', null) &&
+          isValidTimestamp(d.get('updatedAt', null)) && (
+            ('lastMessageSenderUid' in dk || 'lastMessageId' in dk || 'lastMessageText' in dk || 'lastMessageType' in dk || 'lastMessageAt' in dk) ? (
+              dk.hasOnly(['lastMessageId', 'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageAt', 'unreadCounts', 'updatedAt']) &&
+              isValidConvSender(d, e, dk, uid, convId)
+            ) : ('unreadCounts' in dk) ? (
+              dk.hasOnly(['unreadCounts', 'updatedAt']) &&
+              d.get('unreadCounts', null) is map && d.unreadCounts.size() <= 50 &&
+              d.unreadCounts.diff(e.get('unreadCounts', {})).affectedKeys().hasOnly([uid]) &&
+              d.unreadCounts.get(uid, 0) == 0
+            ) : ('typingUid' in dk || 'typingUpdatedAt' in dk) ? (
+              dk.hasOnly(['typingUid', 'typingUpdatedAt', 'updatedAt']) &&
+              d.get('typingUid', null) in [null, '', uid] &&
+              (!('typingUpdatedAt' in dk) || d.get('typingUpdatedAt', null) == null || isValidTimestamp(d.typingUpdatedAt))
+            ) : ('pinnedMessageId' in dk || 'archivedBy' in dk || 'mutedBy' in dk || 'pinnedBy' in dk) ? (
+              dk.hasOnly(['pinnedMessageId', 'archivedBy', 'mutedBy', 'pinnedBy', 'updatedAt']) &&
+              (!('pinnedMessageId' in dk) || d.get('pinnedMessageId', null) == null || (d.pinnedMessageId is string && d.pinnedMessageId.size() <= 128)) &&
+              (!('archivedBy' in dk) || onlySelfToggle(d.get('archivedBy', []), e.get('archivedBy', []), uid)) &&
+              (!('mutedBy' in dk) || onlySelfToggle(d.get('mutedBy', []), e.get('mutedBy', []), uid)) &&
+              (!('pinnedBy' in dk) || onlySelfToggle(d.get('pinnedBy', []), e.get('pinnedBy', []), uid))
+            ) : (e.type == 'GROUP') ? (
+              canUpdateGroupConv(d, e, dk, uid)
+            ) : ('disappearingTtlSec' in dk) ? (
+              dk.hasOnly(['disappearingTtlSec', 'updatedAt']) &&
+              d.get('disappearingTtlSec', null) is int && d.disappearingTtlSec >= 0 && d.disappearingTtlSec <= 2592000
+            ) : ('motdText' in dk || 'motdAuthorUid' in dk || 'motdAuthorName' in dk || 'motdUpdatedAt' in dk) ? (
+              dk.hasOnly(['motdText', 'motdAuthorUid', 'motdAuthorName', 'motdUpdatedAt', 'updatedAt']) &&
+              (!('motdText' in dk) || (d.get('motdText', null) is string && d.motdText.size() <= 240)) &&
+              (d.get('motdText', '') == '' ? d.get('motdAuthorUid', '') == '' : d.get('motdAuthorUid', '') == uid) &&
+              (!('motdAuthorName' in dk) || (d.get('motdAuthorName', null) is string && d.motdAuthorName.size() <= 60)) &&
+              (!('motdUpdatedAt' in dk) || d.get('motdUpdatedAt', null) == null || isValidTimestamp(d.motdUpdatedAt))
+            ) : ('participantNames' in dk || 'participantUsernames' in dk) ? (
+              dk.hasOnly(['participantNames', 'participantUsernames', 'updatedAt']) &&
+              (!('participantNames' in dk) || (d.get('participantNames', null) is map && d.participantNames.diff(e.get('participantNames', {})).affectedKeys().hasOnly([uid]))) &&
+              (!('participantUsernames' in dk) || (d.get('participantUsernames', null) is map && d.participantUsernames.diff(e.get('participantUsernames', {})).affectedKeys().hasOnly([uid])))
+            ) : false
+          );
+      }
+      allow update: if isSignedIn() && isValidId(conversationId) &&
+        request.auth.uid in resource.data.memberUids &&
+        canUpdateConv(request.resource.data, resource.data, request.auth.uid, conversationId);
       allow delete: if isValidId(conversationId) &&
         isSignedIn() &&
         existing().type == 'GROUP' &&
@@ -673,7 +733,7 @@ service cloud.firestore {
           request.auth.uid in incoming().memberUids &&
           incoming().status == 'SENT' &&
           incoming().keys().hasAll(['conversationId', 'senderUid', 'senderName', 'memberUids', 'text', 'type', 'status', 'forwarded', 'edited', 'pinned', 'deletedForAll', 'deletedForUids', 'deliveredToUids', 'readByUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['conversationId', 'senderUid', 'senderName', 'memberUids', 'text', 'type', 'status', 'replyToId', 'replyToText', 'replyToSender', 'forwarded', 'edited', 'pinned', 'deletedForAll', 'deletedForUids', 'deliveredToUids', 'readByUids', 'attachmentName', 'attachmentMime', 'attachmentSizeBytes', 'attachmentUrl', 'mediaInlineData', 'voiceDurationSec', 'waveform', 'expiresAtMs', 'editHistory', 'reactions', 'reactionNames', 'topicId', 'isAnnouncement', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['conversationId', 'senderUid', 'senderName', 'memberUids', 'text', 'type', 'status', 'replyToId', 'replyToText', 'replyToSender', 'forwarded', 'edited', 'pinned', 'deletedForAll', 'deletedForUids', 'deliveredToUids', 'readByUids', 'attachmentName', 'attachmentMime', 'attachmentSizeBytes', 'attachmentUrl', 'mediaInlineData', 'voiceDurationSec', 'waveform', 'expiresAtMs', 'editHistory', 'reactions', 'reactionNames', 'starredBy', 'topicId', 'isAnnouncement', 'createdAt', 'updatedAt']) &&
           isValidMessage(incoming()) &&
           exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids &&
@@ -684,32 +744,40 @@ service cloud.firestore {
             get(/databases/$(database)/documents/conversations/$(conversationId)).data.permMembersCanSend == true ||
             incoming().type == 'SYSTEM'
           );
+        function isAllowedMessageUpdate(dk) {
+          return (
+            // Sender can edit text (no time limit + edit history) or delete for everyone
+            (request.auth.uid == existing().senderUid &&
+              dk.hasOnly(['text', 'edited', 'editHistory', 'deletedForAll', 'mediaInlineData', 'isAnnouncement', 'updatedAt']) &&
+              dk.hasAny(['text', 'edited', 'editHistory', 'deletedForAll', 'mediaInlineData', 'isAnnouncement'])) ||
+            // Recipient can acknowledge delivery and read receipts
+            (request.auth.uid != existing().senderUid &&
+              incoming().status in ['SENT', 'DELIVERED', 'READ'] &&
+              dk.hasOnly(['status', 'deliveredToUids', 'readByUids', 'updatedAt']) &&
+              dk.hasAny(['status', 'deliveredToUids', 'readByUids'])) ||
+            // Any member can star/unstar ONLY their own UID key (strict per-user isolation)
+            (dk.hasOnly(['starredBy', 'updatedAt']) &&
+              incoming().starredBy.diff(existing().get('starredBy', {})).affectedKeys().hasOnly([request.auth.uid])) ||
+            // Any member can pin/unpin (unlimited) or delete for self (and optionally clear their own star)
+            (dk.hasOnly(['pinned', 'deletedForUids', 'starredBy', 'updatedAt']) &&
+              dk.hasAny(['pinned', 'deletedForUids']) &&
+              (!('starredBy' in dk) ||
+                incoming().starredBy.diff(existing().get('starredBy', {})).affectedKeys().hasOnly([request.auth.uid]))) ||
+            // Any member can add/change/remove ONLY their own reaction key (prevents spoofing or deleting others' reactions)
+            (dk.hasOnly(['reactions', 'reactionNames', 'updatedAt']) &&
+              incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+              incoming().reactionNames.diff(existing().get('reactionNames', {})).affectedKeys().hasOnly([request.auth.uid]))
+          );
+        }
         allow update: if isValidId(conversationId) && isValidId(messageId) &&
           isSignedIn() &&
           request.auth.uid in existing().memberUids &&
-          isValidMessage(incoming()) &&
           incoming().conversationId == existing().conversationId &&
           incoming().senderUid == existing().senderUid &&
           incoming().memberUids == existing().memberUids &&
           incoming().createdAt == existing().createdAt &&
-          (
-            // Sender can edit text (no time limit + edit history) or delete for everyone
-            (request.auth.uid == existing().senderUid &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'editHistory', 'deletedForAll', 'mediaInlineData', 'isAnnouncement', 'updatedAt']) &&
-              incoming().diff(existing()).affectedKeys().hasAny(['text', 'edited', 'editHistory', 'deletedForAll', 'mediaInlineData', 'isAnnouncement'])) ||
-            // Recipient can acknowledge delivery and read receipts
-            (request.auth.uid != existing().senderUid &&
-              incoming().status in ['SENT', 'DELIVERED', 'READ'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveredToUids', 'readByUids', 'updatedAt']) &&
-              incoming().diff(existing()).affectedKeys().hasAny(['status', 'deliveredToUids', 'readByUids'])) ||
-            // Any member can pin/unpin (unlimited) or delete for self
-            (incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deletedForUids', 'updatedAt']) &&
-              incoming().diff(existing()).affectedKeys().hasAny(['pinned', 'deletedForUids'])) ||
-            // Any member can add/change/remove ONLY their own reaction key (prevents spoofing or deleting others' reactions)
-            (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'reactionNames', 'updatedAt']) &&
-              incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
-              incoming().reactionNames.diff(existing().get('reactionNames', {})).affectedKeys().hasOnly([request.auth.uid]))
-          );
+          isAllowedMessageUpdate(incoming().diff(existing()).affectedKeys()) &&
+          isValidMessage(incoming());
         allow delete: if isValidId(conversationId) && isValidId(messageId) &&
           isSignedIn() && existing().senderUid == request.auth.uid;
       }
@@ -862,15 +930,18 @@ service cloud.firestore {
       }
     }
 
-    // 9. STORIES: 24-hour statuses with explicit allowlist
+    // 9. STORIES: 24-hour statuses with explicit allowlist & append-only self viewer tracking
     match /stories/{storyId} {
       allow get: if isValidId(storyId) && isSignedIn() &&
-        (existing().authorUid == request.auth.uid || request.auth.uid in existing().allowedUids);
+        (existing().authorUid == request.auth.uid ||
+          (request.auth.uid in existing().allowedUids && !(request.auth.uid in existing().hiddenFromUids)));
       allow list: if isSignedIn() && request.auth.uid in resource.data.allowedUids;
       allow create: if isValidId(storyId) &&
         isSignedIn() &&
         incoming().authorUid == request.auth.uid &&
         request.auth.uid in incoming().allowedUids &&
+        incoming().viewerUids.size() == 0 &&
+        incoming().archived == false &&
         incoming().keys().hasAll(['authorUid', 'authorUsername', 'authorDisplayName', 'caption', 'mediaType', 'bgColorHex', 'allowedUids', 'hiddenFromUids', 'viewerUids', 'archived', 'createdAt', 'expiresAtMs']) &&
         incoming().keys().hasOnly(['authorUid', 'authorUsername', 'authorDisplayName', 'caption', 'mediaType', 'mediaInlineData', 'bgColorHex', 'allowedUids', 'hiddenFromUids', 'viewerUids', 'archived', 'createdAt', 'expiresAtMs']) &&
         isValidStory(incoming());
@@ -883,7 +954,12 @@ service cloud.firestore {
           (request.auth.uid == existing().authorUid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'allowedUids', 'hiddenFromUids', 'archived'])) ||
           (request.auth.uid in existing().allowedUids &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']))
+            !(request.auth.uid in existing().hiddenFromUids) &&
+            !(request.auth.uid in existing().viewerUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
+            incoming().viewerUids.hasAll(existing().viewerUids) &&
+            incoming().viewerUids.size() == existing().viewerUids.size() + 1 &&
+            request.auth.uid in incoming().viewerUids)
         );
       allow delete: if isValidId(storyId) && isSignedIn() && existing().authorUid == request.auth.uid;
     }

@@ -64,33 +64,46 @@ object MediaHelper {
         }
     }
 
+    fun compressBitmapToInlineJpeg(bitmap: Bitmap, maxBytes: Int = MAX_INLINE_IMAGE_BYTES): Pair<String, Int>? {
+        var quality = 80
+        var bytes: ByteArray
+        do {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            bytes = out.toByteArray()
+            quality -= 8
+        } while (bytes.size > maxBytes && quality >= 28)
+
+        return if (bytes.size > maxBytes) null
+        else {
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            if (b64.length <= MediaValidation.MAX_INLINE_BASE64_CHARS) b64 to bytes.size else null
+        }
+    }
+
     fun compressImageToBase64(context: Context, uri: Uri, maxDim: Int = 720): String? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
             }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sampleSize = 1
             while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
                 sampleSize *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+            val raw = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return null
 
-            var quality = 78
-            var bytes: ByteArray
-            do {
-                val out = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                bytes = out.toByteArray()
-                quality -= 10
-            } while (bytes.size > MAX_INLINE_IMAGE_BYTES && quality >= 28)
-
-            bitmap.recycle()
-            if (bytes.size > MAX_INLINE_IMAGE_BYTES) null
-            else Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val rotated = MediaDeviceHelper.rotateBitmapIfNeeded(
+                raw,
+                MediaDeviceHelper.extractExifRotationDegrees(context, uri)
+            )
+            val compressed = compressBitmapToInlineJpeg(rotated, MAX_INLINE_IMAGE_BYTES)
+            rotated.recycle()
+            compressed?.first
         } catch (_: Exception) {
             null
         }

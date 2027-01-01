@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -105,11 +106,20 @@ fun StoriesScreen(
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
     val context = LocalContext.current
+    val nowMs = System.currentTimeMillis()
     var showCreate by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Story?>(null) }
+    var viewersSheetStory by remember { mutableStateOf<Story?>(null) }
 
-    val myStories = remember(stories, me.uid) { stories.filter { it.authorUid == me.uid } }
-    val friendStories = remember(stories, me.uid) { stories.filter { it.authorUid != me.uid } }
+    val myActiveStories = remember(stories, me.uid, nowMs / 60_000L) {
+        stories.filter { it.authorUid == me.uid && !it.archived && !it.isExpired(nowMs) }
+    }
+    val myArchiveStories = remember(stories, me.uid, nowMs / 60_000L) {
+        stories.filter { it.authorUid == me.uid && (it.archived || it.isExpired(nowMs)) }
+    }
+    val friendStories = remember(stories, me.uid, nowMs / 60_000L) {
+        stories.filter { it.authorUid != me.uid && !it.archived && !it.isExpired(nowMs) }
+    }
 
     Box(
         modifier = Modifier
@@ -145,24 +155,29 @@ fun StoriesScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(friendStories.take(12), key = { "strip_${it.id}" }) { st ->
+                        items(friendStories, key = { "strip_${it.id}" }) { st ->
+                            val liveName = peerDir.displayNameFor(st.authorUid, st.authorDisplayName)
+                            val liveUser = peerDir.usernameFor(st.authorUid, st.authorUsername)
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .width(68.dp)
-                                    .clickable { viewing = st; onViewStory(st) }
+                                    .width(72.dp)
+                                    .clickable {
+                                        viewing = st
+                                        if (st.authorUid != me.uid && me.uid !in st.viewerUids) onViewStory(st)
+                                    }
                             ) {
                                 LuxuryAvatar(
-                                    name = st.authorDisplayName,
+                                    name = liveName,
                                     size = 58.dp,
                                     hasStoryRing = true,
                                     storyViewed = me.uid in st.viewerUids,
-                                    isOwnerBadge = peerDir.isOriginalOwner(st.authorUid, st.authorUsername),
-                                    avatarBase64 = peerDir.avatarFor(st.authorUid, st.authorUsername)
+                                    isOwnerBadge = peerDir.isOriginalOwner(st.authorUid, liveUser),
+                                    avatarBase64 = peerDir.avatarFor(st.authorUid, liveUser)
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = st.authorDisplayName,
+                                    text = liveName,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -188,7 +203,7 @@ fun StoriesScreen(
                         LuxuryAvatar(
                             name = me.displayName,
                             size = 56.dp,
-                            hasStoryRing = myStories.isNotEmpty(),
+                            hasStoryRing = myActiveStories.isNotEmpty(),
                             avatarBase64 = me.avatarInline
                         )
                         Box(
@@ -211,10 +226,11 @@ fun StoriesScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (myStories.isEmpty()) {
+                            text = if (myActiveStories.isEmpty()) {
                                 if (strings.isArabic) "اضغط لنشر قصة جديدة لمدة 24 ساعة" else "Tap to add a 24h status update"
                             } else {
-                                if (strings.isArabic) "لديك ${myStories.size} قصة نشطة • اضغط للإضافة" else "${myStories.size} active • tap to add"
+                                if (strings.isArabic) "لديك ${myActiveStories.size} قصة نشطة • اضغط للإضافة"
+                                else "${myActiveStories.size} active • tap to add"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = rysal.bubbleMeta
@@ -225,24 +241,31 @@ fun StoriesScreen(
             }
 
             // My Active Stories Management
-            if (myStories.isNotEmpty()) {
+            if (myActiveStories.isNotEmpty()) {
                 item {
                     Text(
-                        text = if (strings.isArabic) "قصصي المنشورة" else "My active updates",
+                        text = if (strings.isArabic) "قصصي النشطة" else "My active updates",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = rysal.accentStrong,
                         modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp)
                     )
                 }
-                items(myStories, key = { "mine_${it.id}" }) { story ->
+                items(myActiveStories, key = { "mine_${it.id}" }) { story ->
                     StoryRowItem(
                         story = story,
+                        me = me,
                         isMine = true,
                         viewed = false,
+                        isExpired = false,
+                        nowMs = nowMs,
                         peerDir = peerDir,
-                        onClick = { viewing = story; onViewStory(story) },
-                        onArchive = { onArchiveStory(story.id, !story.archived) },
-                        onDelete = { onDeleteStory(story.id) }
+                        onClick = { viewing = story },
+                        onOpenViewers = { viewersSheetStory = story },
+                        onArchive = { onArchiveStory(story.id, true) },
+                        onDelete = {
+                            com.example.data.media.MediaDeviceHelper.cleanupStoryLocalCache(context, story.id)
+                            onDeleteStory(story.id)
+                        }
                     )
                 }
             }
@@ -269,12 +292,51 @@ fun StoriesScreen(
                 items(friendStories, key = { it.id }) { story ->
                     StoryRowItem(
                         story = story,
+                        me = me,
                         isMine = false,
                         viewed = me.uid in story.viewerUids,
+                        isExpired = false,
+                        nowMs = nowMs,
                         peerDir = peerDir,
-                        onClick = { viewing = story; onViewStory(story) },
+                        onClick = {
+                            viewing = story
+                            if (me.uid !in story.viewerUids) onViewStory(story)
+                        },
+                        onOpenViewers = {},
                         onArchive = {},
                         onDelete = {}
+                    )
+                }
+            }
+
+            // Owner's Expired / Archived Stories (separate section, never mixed into active!)
+            if (myArchiveStories.isNotEmpty()) {
+                item {
+                    Text(
+                        text = if (strings.isArabic) "الأرشيف والحالات المنتهية (${myArchiveStories.size})"
+                        else "Archive & expired (${myArchiveStories.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = rysal.bubbleMeta,
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 6.dp)
+                    )
+                }
+                items(myArchiveStories, key = { "arch_${it.id}" }) { story ->
+                    val expired = story.isExpired(nowMs)
+                    StoryRowItem(
+                        story = story,
+                        me = me,
+                        isMine = true,
+                        viewed = true,
+                        isExpired = expired,
+                        nowMs = nowMs,
+                        peerDir = peerDir,
+                        onClick = { viewing = story },
+                        onOpenViewers = { viewersSheetStory = story },
+                        onArchive = { if (!expired) onArchiveStory(story.id, !story.archived) },
+                        onDelete = {
+                            com.example.data.media.MediaDeviceHelper.cleanupStoryLocalCache(context, story.id)
+                            onDeleteStory(story.id)
+                        }
                     )
                 }
             }
@@ -299,11 +361,26 @@ fun StoriesScreen(
     if (showCreate) {
         var caption by remember { mutableStateOf("") }
         var imageB64 by remember { mutableStateOf<String?>(null) }
+        var imageError by remember { mutableStateOf<String?>(null) }
+        val bgOptions = listOf("#0B2E26", "#005C4B", "#1F2C34", "#1B4332")
+        var selectedBg by remember { mutableStateOf(bgOptions.first()) }
         val hiddenUids = remember { mutableStateListOf<String>() }
         val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) imageB64 = MediaHelper.compressImageToBase64(context, uri)
+            if (uri != null) {
+                val compressed = MediaHelper.compressImageToBase64(context, uri, maxDim = 960)
+                if (compressed != null) {
+                    imageB64 = compressed
+                    imageError = null
+                } else {
+                    imageError = if (strings.isArabic) "الصورة كبيرة جدًا أو غير صالحة." else "Image is too large or invalid."
+                }
+            }
         }
-        val friends = contacts.filter { it.relationEnum == ContactRelation.FRIEND }
+        val friends = remember(contacts) { contacts.filter { it.relationEnum == ContactRelation.FRIEND } }
+        val previewBmp = remember(imageB64) { MediaHelper.decodeBase64Bitmap(imageB64) }
+        val bgColor = remember(selectedBg) {
+            runCatching { Color(android.graphics.Color.parseColor(selectedBg)) }.getOrDefault(Color(0xFF0B2E26))
+        }
 
         AlertDialog(
             onDismissRequest = { showCreate = false },
@@ -311,35 +388,166 @@ fun StoriesScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(strings.addStory, color = rysal.accentStrong, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = caption,
-                        onValueChange = { caption = it.take(300) },
-                        label = { Text(if (strings.isArabic) "نص القصة" else "Story caption") },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Rounded.Image, null, tint = rysal.accentStrong)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (imageB64 != null) "تم اختيار الصورة ✓" else (if (strings.isArabic) "إضافة صورة (اختياري)" else "Add photo (optional)"),
-                            color = rysal.accentStrong
+                androidx.compose.foundation.lazy.LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
+                ) {
+                    item {
+                        // Live Story Preview Box
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(bgColor)
+                                .testTag("story_create_preview"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (previewBmp != null) {
+                                AsyncImage(
+                                    model = previewBmp,
+                                    contentDescription = if (strings.isArabic) "معاينة القصة" else "Story preview",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Box(Modifier.fillMaxSize().background(Color(0x66000000)))
+                            }
+                            if (caption.isNotBlank() || previewBmp == null) {
+                                Text(
+                                    text = caption.ifBlank {
+                                        if (strings.isArabic) "معاينة قصتك ستظهر هنا" else "Your story preview"
+                                    },
+                                    color = Color.White.copy(alpha = if (caption.isBlank()) 0.65f else 0.96f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = { caption = it.take(300) },
+                            label = { Text(if (strings.isArabic) "نص القصة" else "Story caption") },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("story_caption_input")
                         )
                     }
+                    item {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            bgOptions.forEach { hex ->
+                                val swatch = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF0B2E26))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(
+                                            width = if (selectedBg == hex) 2.5.dp else 1.dp,
+                                            color = if (selectedBg == hex) GoldBright else Color.White.copy(alpha = 0.4f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedBg = hex }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Image, null, tint = rysal.accentStrong)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (imageB64 != null) {
+                                        if (strings.isArabic) "تغيير الصورة ✓" else "Change photo ✓"
+                                    } else {
+                                        if (strings.isArabic) "إضافة صورة" else "Add photo"
+                                    },
+                                    color = rysal.accentStrong,
+                                    maxLines = 1
+                                )
+                            }
+                            if (imageB64 != null) {
+                                IconButton(onClick = { imageB64 = null }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonDanger)
+                                }
+                            }
+                        }
+                        if (imageError != null) {
+                            Text(imageError.orEmpty(), color = CrimsonDanger, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    item {
+                        Surface(
+                            color = rysal.accentSoftBg,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = (if (strings.isArabic) "الخصوصية الحالية: " else "Privacy: ") +
+                                        com.example.data.media.StoryPrivacyHelper.privacySummaryLabel(me, strings.isArabic),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = rysal.accentStrong
+                                )
+                                Text(
+                                    text = if (strings.isArabic)
+                                        "قصص الفيديو غير مفعّلة حاليًا (تتطلب Firebase Storage). تختفي الحالة بعد 24 ساعة تلقائيًا."
+                                    else
+                                        "Video stories require Firebase Storage and are not yet enabled. Stories expire after 24h.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = rysal.bubbleMeta
+                                )
+                            }
+                        }
+                    }
                     if (friends.isNotEmpty()) {
-                        Text(if (strings.isArabic) "إخفاء القصة عن:" else "Hide from:", style = MaterialTheme.typography.labelLarge)
-                        friends.take(8).forEach { fr ->
+                        item {
+                            Text(
+                                text = if (strings.isArabic) "إخفاء القصة عن:" else "Hide from:",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        items(friends, key = { "hide_${it.friendUid}" }) { fr ->
                             val isHidden = fr.friendUid in hiddenUids
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            val liveFriendName = peerDir.displayNameFor(fr.friendUid, fr.friendDisplayName)
+                            val liveFriendUser = peerDir.usernameFor(fr.friendUid, fr.friendUsername)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isHidden) hiddenUids.remove(fr.friendUid) else hiddenUids.add(fr.friendUid)
+                                    }
+                            ) {
                                 Checkbox(checked = isHidden, onCheckedChange = { c ->
-                                    if (c) hiddenUids.add(fr.friendUid) else hiddenUids.remove(fr.friendUid)
+                                    if (c) {
+                                        if (fr.friendUid !in hiddenUids) hiddenUids.add(fr.friendUid)
+                                    } else {
+                                        hiddenUids.remove(fr.friendUid)
+                                    }
                                 })
-                                Text("@${fr.friendUsername}", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "$liveFriendName (@$liveFriendUser)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -348,8 +556,9 @@ fun StoriesScreen(
             confirmButton = {
                 TextButton(
                     enabled = caption.isNotBlank() || imageB64 != null,
+                    modifier = Modifier.testTag("story_post_confirm_button"),
                     onClick = {
-                        onPostStory(caption, imageB64, "#0B2E26", hiddenUids.toList())
+                        onPostStory(caption, imageB64, selectedBg, hiddenUids.toList())
                         showCreate = false
                     }
                 ) { Text(strings.send, color = rysal.accentStrong, fontWeight = FontWeight.Bold) }
@@ -358,9 +567,76 @@ fun StoriesScreen(
         )
     }
 
+    // Owner-only Viewers List Dialog
+    viewersSheetStory?.let { st ->
+        if (st.authorUid == me.uid) {
+            AlertDialog(
+                onDismissRequest = { viewersSheetStory = null },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        text = if (strings.isArabic) "مشاهدو القصة (${st.viewerUids.size})"
+                        else "Story viewers (${st.viewerUids.size})",
+                        color = rysal.accentStrong,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    if (st.viewerUids.isEmpty()) {
+                        Text(
+                            text = if (strings.isArabic) "لم يشاهد قصتك أحد بعد." else "No viewers yet.",
+                            color = rysal.bubbleMeta
+                        )
+                    } else {
+                        androidx.compose.foundation.lazy.LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                        ) {
+                            items(st.viewerUids, key = { it }) { vUid ->
+                                val vName = peerDir.displayNameFor(vUid, vUid.take(8))
+                                val vUser = peerDir.usernameFor(vUid, "")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LuxuryAvatar(
+                                        name = vName,
+                                        size = 38.dp,
+                                        isOwnerBadge = peerDir.isOriginalOwner(vUid, vUser),
+                                        avatarBase64 = peerDir.avatarFor(vUid, vUser)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(vName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (peerDir.isVerified(vUid, vUser)) VerifiedBlueTick(size = 14.dp)
+                                        }
+                                        if (vUser.isNotBlank()) {
+                                            Text("@$vUser", style = MaterialTheme.typography.labelSmall, color = rysal.bubbleMeta)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { viewersSheetStory = null }) { Text(strings.close) }
+                }
+            )
+        }
+    }
+
     // Immersive Full-Screen Story Viewer Dialog
     viewing?.let { st ->
         val bmp = remember(st.mediaInlineData) { MediaHelper.decodeBase64Bitmap(st.mediaInlineData) }
+        val liveName = if (st.authorUid == me.uid) me.displayName
+        else peerDir.displayNameFor(st.authorUid, st.authorDisplayName)
+        val liveUser = if (st.authorUid == me.uid) me.username else peerDir.usernameFor(st.authorUid, st.authorUsername)
+        val bgStart = remember(st.bgColorHex) {
+            runCatching { Color(android.graphics.Color.parseColor(st.bgColorHex)) }.getOrDefault(Color(0xFF0D2E25))
+        }
         Dialog(
             onDismissRequest = { viewing = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -369,27 +645,33 @@ fun StoriesScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF0B141A), Color(0xFF0D2E25), Color(0xFF0B141A))
-                        )
+                        Brush.verticalGradient(listOf(Color(0xFF0B141A), bgStart, Color(0xFF0B141A)))
                     )
             ) {
-                if (bmp != null) {
-                    AsyncImage(
-                        model = bmp,
-                        contentDescription = "Story image",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xAA000000), Color.Transparent, Color(0xCC000000))
+                if (st.mediaType == "IMAGE") {
+                    if (bmp != null) {
+                        AsyncImage(
+                            model = bmp,
+                            contentDescription = if (strings.isArabic) "صورة القصة" else "Story image",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xAA000000), Color.Transparent, Color(0xCC000000))
+                                    )
                                 )
-                            )
-                    )
+                        )
+                    } else {
+                        Text(
+                            text = if (strings.isArabic) "تعذّر عرض صورة القصة." else "Unable to load story image.",
+                            color = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
                 }
 
                 // Top Header inside Story Viewer
@@ -401,26 +683,32 @@ fun StoriesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LuxuryAvatar(
-                        name = st.authorDisplayName,
+                        name = liveName,
                         size = 40.dp,
                         hasStoryRing = true,
-                        isOwnerBadge = peerDir.isOriginalOwner(st.authorUid, st.authorUsername),
-                        avatarBase64 = if (st.authorUid == me.uid) me.avatarInline else peerDir.avatarFor(st.authorUid, st.authorUsername)
+                        isOwnerBadge = peerDir.isOriginalOwner(st.authorUid, liveUser),
+                        avatarBase64 = if (st.authorUid == me.uid) me.avatarInline else peerDir.avatarFor(st.authorUid, liveUser)
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(st.authorDisplayName, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            if (peerDir.isVerified(st.authorUid, st.authorUsername)) VerifiedBlueTick(size = 15.dp)
+                            Text(liveName, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (peerDir.isVerified(st.authorUid, liveUser)) VerifiedBlueTick(size = 15.dp)
                         }
-                        Text(formatDateTimeFull(st.createdAt?.toDate()), color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = formatDateTimeFull(st.createdAt?.toDate()) +
+                                if (!st.isExpired(nowMs)) " • ${com.example.data.media.StoryPrivacyHelper.formatRemainingTime(st.remainingMs(nowMs), strings.isArabic)}"
+                                else " • ${if (strings.isArabic) "منتهية" else "Expired"}",
+                            color = Color.White.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                     IconButton(onClick = { viewing = null }) {
                         Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = Color.White)
                     }
                 }
 
-                // Story Caption & View Count
+                // Story Caption & Owner-Only Interactive Viewers Count
                 Column(
                     modifier = Modifier
                         .align(if (bmp != null) Alignment.BottomCenter else Alignment.Center)
@@ -439,16 +727,24 @@ fun StoriesScreen(
                     if (st.authorUid == me.uid) {
                         Spacer(Modifier.height(16.dp))
                         Surface(
-                            color = Color(0x66000000),
-                            shape = RoundedCornerShape(20.dp)
+                            color = Color(0x88000000),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable { viewersSheetStory = st }
+                                .testTag("story_viewers_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Visibility, null, tint = GoldBright, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("${st.viewerUids.size}", color = GoldBright, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.Visibility, null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (strings.isArabic) "${st.viewerUids.size} مشاهدة" else "${st.viewerUids.size} views",
+                                    color = GoldBright,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -461,16 +757,23 @@ fun StoriesScreen(
 @Composable
 private fun StoryRowItem(
     story: Story,
+    me: UserProfile,
     isMine: Boolean,
     viewed: Boolean,
+    isExpired: Boolean,
+    nowMs: Long,
     peerDir: PeerDirectoryState,
     onClick: () -> Unit,
+    onOpenViewers: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
-    val stIsOwner = peerDir.isOriginalOwner(story.authorUid, story.authorUsername)
-    val stIsVer = peerDir.isVerified(story.authorUid, story.authorUsername)
+    val liveName = if (isMine) me.displayName else peerDir.displayNameFor(story.authorUid, story.authorDisplayName)
+    val liveUser = if (isMine) me.username else peerDir.usernameFor(story.authorUid, story.authorUsername)
+    val stIsOwner = peerDir.isOriginalOwner(story.authorUid, liveUser)
+    val stIsVer = peerDir.isVerified(story.authorUid, liveUser)
     Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(
             modifier = Modifier
@@ -479,18 +782,18 @@ private fun StoryRowItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             LuxuryAvatar(
-                name = story.authorDisplayName,
+                name = liveName,
                 size = 54.dp,
-                hasStoryRing = true,
-                storyViewed = viewed,
+                hasStoryRing = !isExpired && !story.archived,
+                storyViewed = viewed || isExpired,
                 isOwnerBadge = stIsOwner,
-                avatarBase64 = peerDir.avatarFor(story.authorUid, story.authorUsername)
+                avatarBase64 = if (isMine) me.avatarInline else peerDir.avatarFor(story.authorUid, liveUser)
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        story.authorDisplayName,
+                        liveName,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -500,28 +803,50 @@ private fun StoryRowItem(
                     if (stIsOwner) OriginalOwnerLabel()
                 }
                 Text(
-                    story.caption.ifBlank { if (story.mediaType == "IMAGE") "قصة بصورة" else "قصة" },
-                    color = rysal.accent,
+                    story.caption.ifBlank {
+                        if (story.mediaType == "IMAGE") {
+                            if (strings.isArabic) "قصة بصورة" else "Photo update"
+                        } else {
+                            if (strings.isArabic) "قصة" else "Status update"
+                        }
+                    },
+                    color = if (isExpired) rysal.bubbleMeta else rysal.accent,
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = formatChatTimestamp(story.createdAt?.toDate(), true) + (if (isMine && story.archived) " • مؤرشفة" else ""),
+                    text = buildString {
+                        append(formatChatTimestamp(story.createdAt?.toDate(), strings.isArabic))
+                        if (isMine && story.archived) {
+                            append(if (strings.isArabic) " • مؤرشفة" else " • Archived")
+                        } else if (isExpired) {
+                            append(if (strings.isArabic) " • منتهية (24س)" else " • Expired (24h)")
+                        } else if (isMine) {
+                            append(" • ${com.example.data.media.StoryPrivacyHelper.formatRemainingTime(story.remainingMs(nowMs), strings.isArabic)}")
+                        }
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = rysal.bubbleMeta
                 )
             }
             if (isMine) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Visibility, null, tint = rysal.accent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("${story.viewerUids.size}", color = rysal.accentStrong, style = MaterialTheme.typography.labelMedium)
-                    IconButton(onClick = onArchive) {
-                        Icon(Icons.Rounded.Archive, contentDescription = "Archive", tint = rysal.bubbleMeta, modifier = Modifier.size(20.dp))
+                    TextButton(
+                        onClick = onOpenViewers,
+                        modifier = Modifier.testTag("story_row_viewers_${story.id}")
+                    ) {
+                        Icon(Icons.Rounded.Visibility, contentDescription = if (strings.isArabic) "المشاهدون" else "Viewers", tint = rysal.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("${story.viewerUids.size}", color = rysal.accentStrong, style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (!isExpired) {
+                        IconButton(onClick = onArchive) {
+                            Icon(Icons.Rounded.Archive, contentDescription = if (strings.isArabic) "أرشفة" else "Archive", tint = rysal.bubbleMeta, modifier = Modifier.size(20.dp))
+                        }
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = CrimsonDanger, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonDanger, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -640,26 +965,28 @@ fun CallsScreen(
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val qfIsOwner = peerDir.isOriginalOwner(fr.friendUid, fr.friendUsername)
-                        val qfIsVer = peerDir.isVerified(fr.friendUid, fr.friendUsername)
+                        val qfFreshUsername = peerDir.usernameFor(fr.friendUid, fr.friendUsername)
+                        val qfFreshName = peerDir.displayNameFor(fr.friendUid, fr.friendDisplayName)
+                        val qfIsOwner = peerDir.isOriginalOwner(fr.friendUid, qfFreshUsername)
+                        val qfIsVer = peerDir.isVerified(fr.friendUid, qfFreshUsername)
                         LuxuryAvatar(
-                            name = fr.friendDisplayName,
+                            name = qfFreshName,
                             size = 46.dp,
                             isOwnerBadge = qfIsOwner,
-                            avatarBase64 = peerDir.avatarFor(fr.friendUid, fr.friendUsername)
+                            avatarBase64 = peerDir.avatarFor(fr.friendUid, qfFreshUsername)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(fr.friendDisplayName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(qfFreshName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (qfIsVer) VerifiedBlueTick(size = 15.dp)
                             }
-                            Text("@${fr.friendUsername}", style = MaterialTheme.typography.labelSmall, color = rysal.bubbleMeta)
+                            Text("@$qfFreshUsername", style = MaterialTheme.typography.labelSmall, color = rysal.bubbleMeta)
                         }
-                        IconButton(onClick = { onCallFriend(fr.friendUid, fr.friendDisplayName, com.example.data.model.CallType.AUDIO) }) {
+                        IconButton(onClick = { onCallFriend(fr.friendUid, qfFreshName, com.example.data.model.CallType.AUDIO) }) {
                             Icon(Icons.Rounded.Call, contentDescription = "Audio Call", tint = rysal.accentStrong)
                         }
-                        IconButton(onClick = { onCallFriend(fr.friendUid, fr.friendDisplayName, com.example.data.model.CallType.VIDEO) }) {
+                        IconButton(onClick = { onCallFriend(fr.friendUid, qfFreshName, com.example.data.model.CallType.VIDEO) }) {
                             Icon(Icons.Rounded.Videocam, contentDescription = "Video Call", tint = rysal.accent)
                         }
                     }

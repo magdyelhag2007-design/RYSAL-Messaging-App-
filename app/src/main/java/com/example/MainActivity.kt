@@ -1,6 +1,5 @@
 package com.example
 
-
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -78,6 +77,7 @@ import com.example.core.LocalAppStrings
 import com.example.data.calls.RysalCallManager
 import com.example.data.firebase.RysalPeerDirectory
 import com.example.data.firebase.RysalPhase2Repository
+import com.example.data.firebase.RysalPhase4Repository
 import com.example.data.firebase.RysalPresenceManager
 import com.example.data.firebase.RysalRepository
 import com.example.data.firebase.RysalSocialRepository
@@ -99,8 +99,10 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OwnerAdminDashboardScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashOverlay
+import com.example.ui.screens.StarredMessagesScreen
 import com.example.ui.screens.StoriesScreen
 import com.example.ui.screens.SuspendedAccountScreen
+import com.example.ui.components.UnreadBadgePill
 import com.example.ui.theme.RysalTheme
 import com.example.ui.viewmodel.OwnerAdminViewModel
 import com.example.ui.viewmodel.RysalSessionViewModel
@@ -122,7 +124,7 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
 
             CompositionLocalProvider(LocalAppStrings provides strings) {
-                RysalTheme(themeMode = prefs.themeMode, language = prefs.language) {
+                RysalTheme(themeMode = prefs.themeMode, language = prefs.language, reduceMotion = prefs.reduceMotion) {
                     RysalRoot(
                         app = app,
                         prefs = prefs,
@@ -205,7 +207,15 @@ private fun AuthenticatedRysalApp(
                 val repo = RysalRepository(db, application.database.cacheDao())
                 val social = RysalSocialRepository(db, repo)
                 val phase2 = RysalPhase2Repository(db, application.database.cacheDao())
-                RysalSessionViewModel(repo, social, currentUserId, appVersionCode = BuildConfig.VERSION_CODE.toLong(), phase2Repo = phase2)
+                val phase4 = RysalPhase4Repository(db, application.database.cacheDao())
+                RysalSessionViewModel(
+                    repo = repo,
+                    socialRepo = social,
+                    currentUserId = currentUserId,
+                    appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                    phase2Repo = phase2,
+                    phase4Repo = phase4
+                )
             }
         }
     )
@@ -308,6 +318,10 @@ private fun AuthenticatedRysalApp(
             val sessions by vm.sessions.collectAsStateWithLifecycle()
             val drafts by vm.drafts.collectAsStateWithLifecycle()
             val sysConfig by vm.systemConfig.collectAsStateWithLifecycle()
+            val totalUnreadCount by vm.totalUnreadCount.collectAsStateWithLifecycle()
+            val starredMessages by vm.starredMessages.collectAsStateWithLifecycle()
+            val allReminders by vm.reminders.collectAsStateWithLifecycle()
+            val busyFriendActionIds by vm.busyFriendActionIds.collectAsStateWithLifecycle()
 
             // Auto sign-out when the current session is remotely revoked from another device
             LaunchedEffect(sessions, prefs.sessionId) {
@@ -328,6 +342,25 @@ private fun AuthenticatedRysalApp(
             val searchMessage by vm.searchMessage.collectAsStateWithLifecycle()
 
             var activeConversation by remember { mutableStateOf<Conversation?>(null) }
+            var pendingScrollMessageId by remember { mutableStateOf<String?>(null) }
+
+            // Open reminder target conversation if launched from reminder notification
+            val act = context as? ComponentActivity
+            val reminderConvId = remember { act?.intent?.getStringExtra("extra_reminder_conv_id") }
+            val reminderMsgId = remember { act?.intent?.getStringExtra("extra_reminder_msg_id") }
+            LaunchedEffect(conversations, reminderConvId) {
+                if (!reminderConvId.isNullOrBlank() && activeConversation == null) {
+                    val target = conversations.firstOrNull { it.id == reminderConvId }
+                    if (target != null) {
+                        pendingScrollMessageId = reminderMsgId
+                        activeConversation = target
+                        act?.intent?.removeExtra("extra_reminder_conv_id")
+                        act?.intent?.removeExtra("extra_reminder_msg_id")
+                    }
+                }
+            }
+
+            var showStarredMessages by remember { mutableStateOf(false) }
             var showOwnerPanel by remember { mutableStateOf(false) }
             LaunchedEffect(isVerifiedOwner) {
                 if (!isVerifiedOwner && showOwnerPanel) showOwnerPanel = false
@@ -454,7 +487,7 @@ private fun AuthenticatedRysalApp(
             LaunchedEffect(ownerLock) {
                 peerDirectory.syncOwnerLock(ownerLock)
             }
-            LaunchedEffect(me.uid, me.username, conversations, contacts, requests, stories, ownerLock, isAppInForeground) {
+            LaunchedEffect(me.uid, me.username, conversations, contacts, requests, stories, ownerLock) {
                 peerDirectory.syncKnownPeers(
                     myUid = me.uid,
                     myUsername = me.username,
@@ -463,6 +496,16 @@ private fun AuthenticatedRysalApp(
                     requests = requests,
                     stories = stories
                 )
+            }
+            var prevMyUsername by remember(me.uid) { mutableStateOf(me.username) }
+            LaunchedEffect(me.username, me.displayName, me.avatarInline) {
+                if (prevMyUsername.isNotBlank() && prevMyUsername != me.username) {
+                    peerDirectory.evictUsername(prevMyUsername)
+                }
+                prevMyUsername = me.username
+                if (me.username.isNotBlank()) {
+                    peerDirectory.refreshSingleUsername(me.username)
+                }
             }
             val peerDirState by peerDirectory.state.collectAsStateWithLifecycle()
 
@@ -592,6 +635,28 @@ private fun AuthenticatedRysalApp(
                         )
                     }
                 }
+                showStarredMessages -> {
+                    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { _ ->
+                        StarredMessagesScreen(
+                            starredItems = starredMessages,
+                            currentUserId = me.uid,
+                            onBack = { showStarredMessages = false },
+                            onOpenMessage = { convId, msgId ->
+                                val target = conversations.firstOrNull { it.id == convId }
+                                if (target != null) {
+                                    pendingScrollMessageId = msgId
+                                    activeConversation = target
+                                    showStarredMessages = false
+                                } else {
+                                    vm.notify("المحادثة غير متاحة حاليًا")
+                                }
+                            },
+                            onUnstar = { item ->
+                                vm.toggleStarMessage(item.conversationId, item.message)
+                            }
+                        )
+                    }
+                }
                 currentConv != null -> {
                     val dmPeerUid = remember(currentConv.memberUids, me.uid) {
                         if (currentConv.conversationType == ConversationType.DIRECT) {
@@ -610,7 +675,10 @@ private fun AuthenticatedRysalApp(
                                     callManager.startOutgoingCall(me, currentConv.id, peerUid, peerName, effectiveType)
                                 }
                             },
-                            onBack = { activeConversation = null },
+                            onBack = {
+                                activeConversation = null
+                                pendingScrollMessageId = null
+                            },
                             peerPresence = dmPeerUid?.let { peerPresenceMap[it] },
                             peerDir = peerDirState,
                             prefs = prefs,
@@ -620,9 +688,10 @@ private fun AuthenticatedRysalApp(
                             onSetChatToneUri = { toneUri ->
                                 scope.launch { app.preferencesManager.setChatToneUri(currentConv.id, toneUri) }
                             },
+                            initialScrollToMessageId = pendingScrollMessageId
                         )
-                        }
-                                }
+                    }
+                }
                 else -> {
                                             val navItems = listOf(
                                                 QuadNav(strings.tabChats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
@@ -655,10 +724,25 @@ private fun AuthenticatedRysalApp(
                                                                             selected = isSelected,
                                                                             onClick = { selectedTab = idx },
                                                                             icon = {
-                                                                                Icon(
-                                                                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                                                                    contentDescription = item.label
-                                                                                )
+                                                                                if (idx == 0 && totalUnreadCount > 0L) {
+                                                                                    Box {
+                                                                                        Icon(
+                                                                                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                                                                            contentDescription = item.label
+                                                                                        )
+                                                                                        UnreadBadgePill(
+                                                                                            count = totalUnreadCount,
+                                                                                            modifier = Modifier
+                                                                                                .align(Alignment.TopEnd)
+                                                                                                .testTag("nav_chats_unread_badge")
+                                                                                        )
+                                                                                    }
+                                                                                } else {
+                                                                                    Icon(
+                                                                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                                                                        contentDescription = item.label
+                                                                                    )
+                                                                                }
                                                                             },
                                                                             label = {
                                                                                 Text(
@@ -685,7 +769,7 @@ private fun AuthenticatedRysalApp(
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .background(if (rysal.isDark) androidx.compose.ui.graphics.Color(0xFF1F2C34) else com.example.ui.theme.WaGreenPrimary)
+                                                            .background(rysal.headerBarBg)
                                                             .statusBarsPadding()
                                                             .background(MaterialTheme.colorScheme.background)
                                                             .padding(padding)
@@ -698,10 +782,23 @@ private fun AuthenticatedRysalApp(
                                                                         selected = isSelected,
                                                                         onClick = { selectedTab = idx },
                                                                         icon = {
-                                                                            Icon(
-                                                                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                                                                contentDescription = item.label
-                                                                            )
+                                                                            if (idx == 0 && totalUnreadCount > 0L) {
+                                                                                Box {
+                                                                                    Icon(
+                                                                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                                                                        contentDescription = item.label
+                                                                                    )
+                                                                                    UnreadBadgePill(
+                                                                                        count = totalUnreadCount,
+                                                                                        modifier = Modifier.align(Alignment.TopEnd)
+                                                                                    )
+                                                                                }
+                                                                            } else {
+                                                                                Icon(
+                                                                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                                                                    contentDescription = item.label
+                                                                                )
+                                                                            }
                                                                         },
                                                                         label = { Text(item.label) },
                                                                         modifier = Modifier.testTag(item.tag)
@@ -745,9 +842,10 @@ private fun AuthenticatedRysalApp(
                                                                         peerDir = peerDirState,
                                                                         drafts = drafts,
                                                                         pendingRequestsCount = requests.count { it.toUid == me.uid && it.statusEnum == com.example.data.model.FriendRequestStatus.PENDING },
-                                                                        newStoriesCount = stories.count { it.authorUid != me.uid && (it.createdAt?.toDate()?.time ?: 0L) > prevOpenedMs },
+                                                                        newStoriesCount = stories.count { it.authorUid != me.uid && !it.archived && !it.isExpired() && (it.createdAt?.toDate()?.time ?: 0L) > prevOpenedMs },
                                                                         missedCallsCount = callLogs.count { it.callerUid != me.uid && it.status == "MISSED" && (it.createdAt?.toDate()?.time ?: 0L) > prevOpenedMs },
-                                                                        chatMutedUntilMs = prefs.chatMutedUntilMs
+                                                                        chatMutedUntilMs = prefs.chatMutedUntilMs,
+                                                                        onOpenStarred = { showStarredMessages = true }
                                                                     )
                                                                     1 -> StoriesScreen(
                                                                         me = me,
@@ -781,7 +879,10 @@ private fun AuthenticatedRysalApp(
                                                                         onOpenChat = { friend -> vm.openDirectChat(me, friend) { activeConversation = it } },
                                                                         onToggleBlock = { vm.toggleBlock(it) },
                                                                         onUnfriend = { vm.unfriend(it) },
-                                                                        peerDir = peerDirState
+                                                                        peerDir = peerDirState,
+                                                                        onCancelRequest = { vm.cancelFriendRequest(it) },
+                                                                        busyActionIds = busyFriendActionIds,
+                                                                        onClearSearch = { vm.clearSearch() }
                                                                     )
                                                                     4 -> SettingsScreen(
                                                                         me = me,
@@ -791,7 +892,7 @@ private fun AuthenticatedRysalApp(
                                                                         sessions = sessions,
                                                                         activeReleases = releases,
                                                                         currentVersionCode = vm.appVersionCode,
-                                                                        onUpdateProfile = { n, b, u, av, done -> vm.updateProfile(n, b, u, av, done) },
+                                                                        onUpdateProfile = { n, b, av -> vm.updateProfile(n, b, me.username, av) },
                                                                         onUpdatePrivacy = { l, p, s -> vm.updatePrivacy(l, p, s) },
                                                                         onChangeTheme = onSetTheme,
                                                                         onChangeLanguage = onSetLanguage,
@@ -799,8 +900,8 @@ private fun AuthenticatedRysalApp(
                                                                         onOpenOwnerPanel = { if (isVerifiedOwner) showOwnerPanel = true },
                                                                         onSignOut = doSignOut,
                                                                         contacts = contacts,
-                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist ->
-                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist)
+                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist ->
+                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist)
                                                                         },
                                                                         onRevokeSingleSession = { sid -> vm.revokeSingleSession(sid) },
                                                                         onToggleNotificationCategory = { cat, en ->
@@ -826,7 +927,17 @@ private fun AuthenticatedRysalApp(
                                                                                 ?: Result.failure(IllegalStateException("غير متاح"))
                                                                             res.map { p -> "تمت استعادة ${p.conversations.size} محادثة و${p.messages.size} رسالة و${p.drafts.size} مسودة" }
                                                                         },
-                                                                        onNotify = { vm.notify(it) }
+                                                                        onNotify = { vm.notify(it) },
+                                                                        profileOwnerUid = me.uid,
+                                                                        onChangeUsername = { newU -> vm.changeUsername(newU) },
+                                                                        starredCount = starredMessages.size,
+                                                                        onOpenStarred = { showStarredMessages = true },
+                                                                        allReminders = allReminders,
+                                                                        onCancelReminder = { id -> vm.deleteReminder(context, id) },
+                                                                        onToggleReduceMotion = { en -> scope.launch { app.preferencesManager.setReduceMotion(en) } },
+                                                                        onToggleChatSounds = { en -> scope.launch { app.preferencesManager.setChatSoundsEnabled(en) } },
+                                                                        onToggleReactionEffects = { en -> scope.launch { app.preferencesManager.setReactionEffectsEnabled(en) } },
+                                                                        onToggleShowTypingIndicator = { en -> scope.launch { app.preferencesManager.setShowTypingIndicator(en) } }
                                                                     )
                                                                 }
                                                             }

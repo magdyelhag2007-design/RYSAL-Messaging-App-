@@ -49,7 +49,14 @@ class RysalSocialRepository(
             .map { snap ->
                 val nowMs = System.currentTimeMillis()
                 snap.toObjects(Story::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .filter { it.authorUid == uid || (it.expiresAtMs > nowMs && !it.archived && uid !in it.hiddenFromUids) }
+                    .filter { st ->
+                        if (st.authorUid == uid) {
+                            // Owner sees their own stories (UI separates active vs expired/archived)
+                            true
+                        } else {
+                            !st.isExpired(nowMs) && !st.archived && uid !in st.hiddenFromUids
+                        }
+                    }
                     .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
             .catch { error ->
@@ -69,22 +76,35 @@ class RysalSocialRepository(
         hiddenUids: List<String>
     ): Result<Unit> = try {
         val uid = requireUid()
+        val cleanCaption = caption.trim().take(300)
+        val cleanMedia = mediaInlineData?.takeIf { it.isNotBlank() }
+        if (cleanCaption.isBlank() && cleanMedia == null) {
+            return Result.failure(IllegalArgumentException("أضف نصًا أو صورة لنشر القصة"))
+        }
+        if (cleanMedia != null && cleanMedia.length > com.example.data.media.MediaValidation.MAX_INLINE_BASE64_CHARS) {
+            return Result.failure(IllegalArgumentException("حجم الصورة يتجاوز الحد المسموح داخل Firestore. اختر صورة أصغر."))
+        }
         val storyId = "st_${UUID.randomUUID().toString().replace("-", "").take(18)}"
-        val allowed = (listOf(uid) + friendUids.filter { it !in hiddenUids }).distinct().take(50)
+        val allowed = com.example.data.media.StoryPrivacyHelper.buildAllowedUids(
+            me = me,
+            friendUids = friendUids,
+            hiddenUids = hiddenUids
+        )
+        val safeHidden = hiddenUids.filter { it.isNotBlank() && it != uid }.distinct().take(50)
         val payload = mutableMapOf<String, Any?>(
             "authorUid" to uid,
             "authorUsername" to me.username,
             "authorDisplayName" to me.displayName,
-            "caption" to caption.trim().take(300),
-            "mediaType" to if (mediaInlineData != null) "IMAGE" else "TEXT",
-            "mediaInlineData" to mediaInlineData?.take(500_000),
+            "caption" to cleanCaption,
+            "mediaType" to if (cleanMedia != null) "IMAGE" else "TEXT",
+            "mediaInlineData" to cleanMedia,
             "bgColorHex" to bgColorHex.take(16),
             "allowedUids" to allowed,
-            "hiddenFromUids" to hiddenUids.distinct().take(50),
+            "hiddenFromUids" to safeHidden,
             "viewerUids" to emptyList<String>(),
             "archived" to false,
             "createdAt" to FieldValue.serverTimestamp(),
-            "expiresAtMs" to (System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
+            "expiresAtMs" to (System.currentTimeMillis() + com.example.data.media.StoryPrivacyHelper.STORY_TTL_MS)
         ).filterValues { it != null } as Map<String, Any>
 
         db.collection("stories").document(storyId).set(payload).await()
@@ -99,10 +119,16 @@ class RysalSocialRepository(
 
     suspend fun markStoryViewed(story: Story): Result<Unit> = try {
         val uid = requireUid()
-        if (story.authorUid == uid || uid in story.viewerUids) return Result.success(Unit)
-        db.collection("stories").document(story.id)
-            .update(mapOf("viewerUids" to (story.viewerUids + uid).distinct().take(100)))
-            .await()
+        if (story.authorUid == uid || uid in story.viewerUids || story.isExpired()) return Result.success(Unit)
+        val ref = db.collection("stories").document(story.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) return@runTransaction
+            val existing = (snap.get("viewerUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            if (uid !in existing && existing.size < 100) {
+                tx.update(ref, mapOf("viewerUids" to (existing + uid).distinct().take(100)))
+            }
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -454,24 +480,27 @@ class RysalSocialRepository(
         }
         val cleanUname = normalizeUsername(targetUsername)
         val ref = db.collection("system").document("verified_registry")
-        val snap = ref.get().await()
-        val cur = snap.toObject(VerifiedRegistry::class.java) ?: VerifiedRegistry()
-        val uids = cur.verifiedUids.filter { it.isNotBlank() }.toMutableSet()
-        val names = cur.verifiedUsernames.map { normalizeUsername(it) }.filter { it.isNotBlank() }.toMutableSet()
-        if (verified) {
-            uids.add(targetUid)
-            if (cleanUname.length >= 3) names.add(cleanUname)
-        } else {
-            uids.remove(targetUid)
-            names.remove(cleanUname)
-        }
-        ref.set(
-            mapOf(
-                "verifiedUids" to uids.toList().take(500),
-                "verifiedUsernames" to names.toList().take(500),
-                "updatedAt" to FieldValue.serverTimestamp()
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val cur = snap.toObject(VerifiedRegistry::class.java) ?: VerifiedRegistry()
+            val uids = cur.verifiedUids.filter { it.isNotBlank() }.toMutableSet()
+            val names = cur.verifiedUsernames.map { normalizeUsername(it) }.filter { it.isNotBlank() }.toMutableSet()
+            if (verified) {
+                uids.add(targetUid)
+                if (cleanUname.length >= 3) names.add(cleanUname)
+            } else {
+                uids.remove(targetUid)
+                if (cleanUname.isNotBlank()) names.remove(cleanUname)
+            }
+            tx.set(
+                ref,
+                mapOf(
+                    "verifiedUids" to uids.toList().take(500),
+                    "verifiedUsernames" to names.toList().take(500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        ).await()
+        }.await()
         repo.logAudit(
             if (verified) "USER_VERIFY" else "USER_UNVERIFY",
             targetUid,

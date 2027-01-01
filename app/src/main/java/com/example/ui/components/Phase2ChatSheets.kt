@@ -413,7 +413,8 @@ fun MuteDurationDialog(
 fun ChatMediaHubDialog(
     messages: List<ChatMessage>,
     onOpenImage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenAttachment: (ChatMessage) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val uriHandler = LocalUriHandler.current
@@ -460,7 +461,11 @@ fun ChatMediaHubDialog(
                     1 -> if (videos.isEmpty()) Text(if (strings.isArabic) "لا توجد فيديوهات" else "No videos") else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(videos, key = { it.id }) { m ->
-                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenAttachment(m) }
+                                ) {
                                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.Videocam, null, tint = WaGreenAction)
                                         Spacer(Modifier.width(8.dp))
@@ -477,7 +482,11 @@ fun ChatMediaHubDialog(
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(files, key = { it.id }) { m ->
                                 val check = remember(m.attachmentName) { SecurityGuard.analyzeFileName(m.attachmentName) }
-                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenAttachment(m) }
+                                ) {
                                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(if (check.isDangerous) Icons.Rounded.Warning else Icons.Rounded.Description, null, tint = if (check.isDangerous) CrimsonDanger else WaGreenAction)
                                         Spacer(Modifier.width(8.dp))

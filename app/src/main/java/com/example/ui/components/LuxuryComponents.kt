@@ -218,7 +218,7 @@ fun MessageStatusTick(
         )
         MessageStatus.READ -> Icon(
             Icons.Rounded.DoneAll, "Read", modifier.size(15.dp),
-            tint = if (onDarkScrim) Color(0xFF53BDEB) else rysal.tickRead
+            tint = if (onDarkScrim) com.example.ui.theme.ReadTickDark else rysal.tickRead
         )
     }
 }
@@ -411,13 +411,14 @@ fun OriginalOwnerLabel(
     label: String = "المالك الأصلي",
     onDarkHeader: Boolean = false
 ) {
+    val rysal = LocalRysalColors.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (onDarkHeader) Color(0xFF005C4B) else Color(0xFFE7F7F1))
+            .background(rysal.accentSoftBg)
             .border(
                 width = 0.9.dp,
-                color = if (onDarkHeader) Color(0xFF25D366) else Color(0xFF008069),
+                color = rysal.accent,
                 shape = RoundedCornerShape(12.dp)
             )
             .padding(horizontal = 7.dp, vertical = 2.dp),
@@ -426,13 +427,13 @@ fun OriginalOwnerLabel(
         Icon(
             Icons.Rounded.VerifiedUser,
             contentDescription = null,
-            tint = if (onDarkHeader) Color(0xFF25D366) else Color(0xFF008069),
+            tint = rysal.accent,
             modifier = Modifier.size(11.dp)
         )
         Spacer(Modifier.width(3.dp))
         Text(
             text = label,
-            color = if (onDarkHeader) Color(0xFFD9FDD3) else Color(0xFF005C4B),
+            color = rysal.accentStrong,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontWeight = FontWeight.Bold,
             maxLines = 1
@@ -442,17 +443,18 @@ fun OriginalOwnerLabel(
 
 @Composable
 fun OwnerBadgeChip(label: String) {
+    val rysal = LocalRysalColors.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF005C4B))
-            .border(1.dp, Color(0xFF25D366), RoundedCornerShape(20.dp))
+            .background(rysal.accentSoftBg)
+            .border(1.dp, rysal.accent, RoundedCornerShape(20.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFFD9FDD3), modifier = Modifier.size(14.dp))
+        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = rysal.accent, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, color = Color(0xFFD9FDD3), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text(label, color = rysal.accentStrong, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
     }
 }
 

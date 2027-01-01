@@ -1,6 +1,9 @@
 package com.example.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -8,6 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -44,94 +48,119 @@ data class RysalExtendedColors(
     val avatarFallbackText: Color,
     val searchPillBg: Color,
     val headerBarBg: Color,
-    val selectionHighlight: Color
+    val headerBarFg: Color,
+    val headerBarSub: Color,
+    val selectionHighlight: Color,
+    val motdBannerBg: Color,
+    val motdBannerText: Color,
+    val unreadDividerBg: Color,
+    val unreadDividerText: Color,
+    val linkPreviewBg: Color
 )
 
-private val WhatsAppDarkExtended = RysalExtendedColors(
+private val CalmDarkExtended = RysalExtendedColors(
     isDark = true,
-    accent = WaGreenAction,
-    accentStrong = WaGreenBright,
-    accentSoftBg = WaGreenSoftDark,
-    onAccent = Color(0xFFFFFFFF),
+    accent = RysalSageActionDark,
+    accentStrong = RysalSagePrimaryDark,
+    accentSoftBg = RysalSageSoftDark,
+    onAccent = Color(0xFFF2F6F4),
     bubbleOutgoing = ObsidianBubbleOutgoing,
-    bubbleOutgoingText = Color(0xFFE9EDEF),
-    bubbleOutgoingBorder = Color(0xFF006D58),
+    bubbleOutgoingText = TextPrimaryDark,
+    bubbleOutgoingBorder = Color(0xFF2B594A),
     bubbleIncoming = ObsidianBubbleIncoming,
-    bubbleIncomingText = Color(0xFFE9EDEF),
-    bubbleIncomingBorder = Color(0xFF26353D),
-    bubbleMeta = Color(0xFF8FA3AD),
+    bubbleIncomingText = TextPrimaryDark,
+    bubbleIncomingBorder = Color(0xFF2E3835),
+    bubbleMeta = TextSecondaryDark,
     chatQuoteBgOutgoing = ObsidianQuoteBg,
-    chatQuoteBgIncoming = Color(0xFF1A252C),
-    chatWallpaperScrim = Color(0x280B141A),
-    chatCanvasBg = ObsidianBg,
+    chatQuoteBgIncoming = Color(0xFF1B2220),
+    chatWallpaperScrim = Color(0xB8141918),
+    chatCanvasBg = ObsidianChatCanvas,
     dividerSubtle = ObsidianDivider,
     composerBarBg = Color.Transparent,
     composerInputBg = ObsidianComposerInput,
     datePillBg = ObsidianDatePill,
-    datePillText = Color(0xFFD1D7DB),
-    tickRead = InfoBlue,
-    avatarFallbackStart = Color(0xFF1E3A34),
-    avatarFallbackEnd = Color(0xFF2A3942),
-    avatarFallbackText = Color(0xFFD9FDD3),
-    searchPillBg = Color(0xFF202C33),
-    headerBarBg = Color(0xFF0B141A),
-    selectionHighlight = Color(0x4000A884)
+    datePillText = Color(0xFFCBD4D0),
+    tickRead = ReadTickDark,
+    avatarFallbackStart = Color(0xFF223B33),
+    avatarFallbackEnd = Color(0xFF2A3633),
+    avatarFallbackText = Color(0xFFD6EADF),
+    searchPillBg = Color(0xFF202726),
+    headerBarBg = Color(0xFF1D2423),
+    headerBarFg = TextPrimaryDark,
+    headerBarSub = TextSecondaryDark,
+    selectionHighlight = Color(0x334F967B),
+    motdBannerBg = Color(0xFF1E322B),
+    motdBannerText = Color(0xFFCDE2D6),
+    unreadDividerBg = Color(0xFF213C33),
+    unreadDividerText = Color(0xFFBFE0CF),
+    linkPreviewBg = Color(0xFF1B2321)
 )
 
-private val AmoledExtended = WhatsAppDarkExtended.copy(
+private val AmoledExtended = CalmDarkExtended.copy(
     bubbleOutgoing = AmoledBubbleOutgoing,
-    bubbleOutgoingBorder = Color(0xFF006653),
+    bubbleOutgoingBorder = Color(0xFF264E41),
     bubbleIncoming = AmoledBubbleIncoming,
-    bubbleIncomingBorder = Color(0xFF1F2B32),
-    chatWallpaperScrim = Color(0x70000000),
+    bubbleIncomingBorder = Color(0xFF222B28),
+    chatWallpaperScrim = Color(0xCC0A0D0C),
     chatCanvasBg = AmoledBg,
     dividerSubtle = AmoledDivider,
     composerInputBg = AmoledElevated,
     datePillBg = AmoledDatePill,
     searchPillBg = AmoledElevated,
-    headerBarBg = AmoledBg
+    headerBarBg = AmoledSurface,
+    motdBannerBg = Color(0xFF152620),
+    unreadDividerBg = Color(0xFF193028),
+    linkPreviewBg = Color(0xFF131A18)
 )
 
-private val WhatsAppLightExtended = RysalExtendedColors(
+private val CalmLightExtended = RysalExtendedColors(
     isDark = false,
-    accent = WaGreenPrimary,
-    accentStrong = WaGreenPrimary,
-    accentSoftBg = WaGreenSoftLight,
-    onAccent = Color(0xFFFFFFFF),
+    accent = RysalSagePrimaryLight,
+    accentStrong = RysalSageDeep,
+    accentSoftBg = RysalSageSoftLight,
+    onAccent = Color(0xFFFAFBF9),
     bubbleOutgoing = IvoryBubbleOutgoing,
     bubbleOutgoingText = TextPrimaryLight,
-    bubbleOutgoingBorder = Color(0xFFC8EFC1),
+    bubbleOutgoingBorder = Color(0xFFC2DCC9),
     bubbleIncoming = IvoryBubbleIncoming,
     bubbleIncomingText = TextPrimaryLight,
-    bubbleIncomingBorder = Color(0xFFE5EAE6),
+    bubbleIncomingBorder = Color(0xFFE1E0D8),
     bubbleMeta = TextSecondaryLight,
     chatQuoteBgOutgoing = IvoryQuoteBg,
-    chatQuoteBgIncoming = Color(0xFFF0F2F5),
-    chatWallpaperScrim = Color(0x14EFEAE2),
+    chatQuoteBgIncoming = Color(0xFFF0EFEA),
+    chatWallpaperScrim = Color(0xC2EDEBE4),
     chatCanvasBg = WaChatBgLight,
     dividerSubtle = IvoryDivider,
     composerBarBg = Color.Transparent,
     composerInputBg = IvoryComposerInput,
     datePillBg = IvoryDatePill,
-    datePillText = Color(0xFF54656F),
+    datePillText = Color(0xFF4B5954),
     tickRead = ReadTickLight,
-    avatarFallbackStart = Color(0xFFD9FDD3),
-    avatarFallbackEnd = Color(0xFFBBEAC3),
-    avatarFallbackText = Color(0xFF005C4B),
+    avatarFallbackStart = Color(0xFFDCEEE1),
+    avatarFallbackEnd = Color(0xFFC7E0CE),
+    avatarFallbackText = Color(0xFF1F503E),
     searchPillBg = IvoryElevated,
-    headerBarBg = Color(0xFFFFFFFF),
-    selectionHighlight = Color(0x2E00A884)
+    headerBarBg = RysalSagePrimaryLight,
+    headerBarFg = Color(0xFFF8FAF8),
+    headerBarSub = Color(0xFFDCECE4),
+    selectionHighlight = Color(0x282E6F56),
+    motdBannerBg = Color(0xFFE6EFE8),
+    motdBannerText = Color(0xFF214A3B),
+    unreadDividerBg = Color(0xFFDDEBE1),
+    unreadDividerText = Color(0xFF235744),
+    linkPreviewBg = Color(0xFFF3F2EC)
 )
 
-val LocalRysalColors = staticCompositionLocalOf { WhatsAppLightExtended }
+val LocalRysalColors = staticCompositionLocalOf { CalmLightExtended }
+val LocalReduceMotion = staticCompositionLocalOf { false }
 
-private val WhatsAppDarkColorScheme = darkColorScheme(
-    primary = WaGreenAction,
-    onPrimary = Color(0xFF06211A),
-    primaryContainer = WaGreenSoftDark,
-    onPrimaryContainer = WaGreenSoftLight,
+private val CalmDarkColorScheme = darkColorScheme(
+    primary = RysalSagePrimaryDark,
+    onPrimary = Color(0xFF0E261E),
+    primaryContainer = RysalSageSoftDark,
+    onPrimaryContainer = Color(0xFFD7EBDF),
     secondary = WaGreenBright,
-    onSecondary = Color(0xFF052014),
+    onSecondary = Color(0xFF0E261E),
     secondaryContainer = ObsidianElevated,
     onSecondaryContainer = TextPrimaryDark,
     tertiary = InfoBlue,
@@ -147,7 +176,7 @@ private val WhatsAppDarkColorScheme = darkColorScheme(
     onError = Color.White
 )
 
-private val AmoledColorScheme = WhatsAppDarkColorScheme.copy(
+private val AmoledColorScheme = CalmDarkColorScheme.copy(
     background = AmoledBg,
     surface = AmoledSurface,
     surfaceVariant = AmoledElevated,
@@ -155,13 +184,13 @@ private val AmoledColorScheme = WhatsAppDarkColorScheme.copy(
     outlineVariant = AmoledDivider
 )
 
-private val WhatsAppLightColorScheme = lightColorScheme(
-    primary = WaGreenPrimary,
-    onPrimary = Color.White,
-    primaryContainer = WaGreenSoftLight,
-    onPrimaryContainer = Color(0xFF004D40),
-    secondary = WaGreenAction,
-    onSecondary = Color.White,
+private val CalmLightColorScheme = lightColorScheme(
+    primary = RysalSagePrimaryLight,
+    onPrimary = Color(0xFFFCFCF9),
+    primaryContainer = RysalSageSoftLight,
+    onPrimaryContainer = RysalSageDeep,
+    secondary = RysalSageActionLight,
+    onSecondary = Color(0xFFFCFCF9),
     secondaryContainer = IvoryElevated,
     onSecondaryContainer = TextPrimaryLight,
     tertiary = InfoBlue,
@@ -184,16 +213,42 @@ private val RysalShapes = Shapes(
 )
 
 @Composable
+private fun animateScheme(target: ColorScheme, durationMs: Int): ColorScheme {
+    if (durationMs <= 0) return target
+    val spec = tween<Color>(durationMillis = durationMs)
+    val primary by animateColorAsState(target.primary, spec, label = "csPrimary")
+    val background by animateColorAsState(target.background, spec, label = "csBg")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "csOnBg")
+    val surface by animateColorAsState(target.surface, spec, label = "csSurface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "csOnSurface")
+    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "csSurfaceVar")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "csOnSurfaceVar")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "csPrimCont")
+    return target.copy(
+        primary = primary,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        primaryContainer = primaryContainer
+    )
+}
+
+@Composable
 fun RysalTheme(
     themeMode: ThemeMode = ThemeMode.WARM_LIGHT,
     language: String = "ar",
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val (colors, extended) = when (themeMode) {
-        ThemeMode.OBSIDIAN_GOLD -> WhatsAppDarkColorScheme to WhatsAppDarkExtended
+    val (targetColors, extended) = when (themeMode) {
+        ThemeMode.OBSIDIAN_GOLD -> CalmDarkColorScheme to CalmDarkExtended
         ThemeMode.ROYAL_AMOLED -> AmoledColorScheme to AmoledExtended
-        ThemeMode.WARM_LIGHT -> WhatsAppLightColorScheme to WhatsAppLightExtended
+        ThemeMode.WARM_LIGHT -> CalmLightColorScheme to CalmLightExtended
     }
+    val colors = animateScheme(targetColors, if (reduceMotion) 0 else 220)
     val direction = if (language == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
     val view = androidx.compose.ui.platform.LocalView.current
     if (!view.isInEditMode) {
@@ -209,7 +264,8 @@ fun RysalTheme(
     }
     CompositionLocalProvider(
         LocalLayoutDirection provides direction,
-        LocalRysalColors provides extended
+        LocalRysalColors provides extended,
+        LocalReduceMotion provides reduceMotion
     ) {
         MaterialTheme(
             colorScheme = colors,

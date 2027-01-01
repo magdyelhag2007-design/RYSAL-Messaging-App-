@@ -20,8 +20,8 @@ import com.example.data.model.MessageType
 import com.example.data.model.OwnerLock
 import com.example.data.model.OwnerMetricType
 import com.example.data.model.PrivacyLevel
+import com.example.data.model.StarredMessageItem
 import com.example.data.model.SystemConfig
-import com.example.data.model.UserAvatar
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.UserSession
@@ -40,8 +40,9 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -101,30 +102,18 @@ class RysalRepository(
     // --- USER PROFILE & ATOMIC FIRST-OWNER BOOTSTRAP ---
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
-        combine(
-            db.collection("users").document(uid).snapshots(),
-            db.collection("userAvatars").document(uid).snapshots()
-        ) { profileSnap, avatarSnap ->
-            if (!profileSnap.exists()) {
-                null
-            } else {
-                profileSnap.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.takeIf { it.uid == uid }?.copy(
-                    avatarInline = avatarSnap.getString("imageBase64")
-                        ?: profileSnap.getString("avatarInline")
-                )
+        db.collection("users").document(uid).snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
-        }.catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            if (auth.currentUser?.uid == uid) {
-                handleFirestoreError(fsError ?: error, OperationType.GET, "users/$uid")
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                if (auth.currentUser?.uid == uid) handleFirestoreError(fsError ?: error, OperationType.GET, "users/$uid")
+                throw error
             }
-            throw error
-        }
 
     companion object {
         const val DESIGNATED_OWNER_EMAIL = "magdyelhaag2@gmail.com"
@@ -157,87 +146,109 @@ class RysalRepository(
             val email = user.email.orEmpty()
             val emailVerified = user.isEmailVerified
 
-            val lockSnap = db.collection("system").document("owner_lock").get().await()
-            val lockExists = lockSnap.exists()
-            val isDesignated = emailVerified && email.equals(DESIGNATED_OWNER_EMAIL, ignoreCase = true)
-
-            if (!lockExists && !isDesignated) {
-                return Result.failure(IllegalStateException("التسجيل غير متاح حاليًا."))
-            }
-            if (lockExists && lockSnap.getBoolean("registrationOpen") != true) {
-                return Result.failure(IllegalStateException("التسجيل مغلق مؤقتًا. يرجى المحاولة لاحقًا."))
-            }
-
-            // Check username availability first
+            val lockRef = db.collection("system").document("owner_lock")
             val unameRef = db.collection("usernames").document(cleanUsername)
-            val existingUname = unameRef.get().await()
-            if (existingUname.exists() && existingUname.getString("uid") != uid) {
-                return Result.failure(IllegalStateException("اسم المستخدم @$cleanUsername محجوز بالفعل"))
-            }
+            val userRef = db.collection("users").document(uid)
+            val privateRef = userRef.collection("private").document("account")
 
-            val shouldBootstrapOwner = !lockExists && isDesignated
-            val role = if (shouldBootstrapOwner) UserRole.OWNER else UserRole.USER
-            val batch = db.batch()
-            if (shouldBootstrapOwner) {
-                val lockRef = db.collection("system").document("owner_lock")
-                batch.set(
-                    lockRef,
+            var shouldBootstrapOwner = false
+            var alreadyExisted = false
+            var resolvedRole = UserRole.USER
+
+            db.runTransaction { tx ->
+                shouldBootstrapOwner = false
+                alreadyExisted = false
+                resolvedRole = UserRole.USER
+
+                // All reads MUST precede writes in a Firestore transaction
+                val existingUserSnap = tx.get(userRef)
+                val lockSnap = tx.get(lockRef)
+                val existingUname = tx.get(unameRef)
+
+                if (existingUserSnap.exists()) {
+                    alreadyExisted = true
+                    val existingRole = existingUserSnap.getString("role")
+                    resolvedRole = if (existingRole == UserRole.OWNER.name) UserRole.OWNER else UserRole.USER
+                    return@runTransaction
+                }
+
+                val lockExists = lockSnap.exists()
+                val isDesignated = emailVerified && email.equals(DESIGNATED_OWNER_EMAIL, ignoreCase = true)
+
+                if (!lockExists && !isDesignated) {
+                    throw IllegalStateException("التسجيل غير متاح حاليًا.")
+                }
+                if (lockExists && lockSnap.getBoolean("registrationOpen") != true) {
+                    throw IllegalStateException("التسجيل مغلق مؤقتًا. يرجى المحاولة لاحقًا.")
+                }
+                if (existingUname.exists() && existingUname.getString("uid") != uid) {
+                    throw IllegalStateException("اسم المستخدم @$cleanUsername محجوز بالفعل")
+                }
+
+                shouldBootstrapOwner = !lockExists && isDesignated
+                resolvedRole = if (shouldBootstrapOwner) UserRole.OWNER else UserRole.USER
+
+                if (shouldBootstrapOwner) {
+                    tx.set(
+                        lockRef,
+                        mapOf(
+                            "ownerUid" to uid,
+                            "ownerUsername" to cleanUsername,
+                            "registrationOpen" to false, // Keep closed until Magdy explicitly opens it from inside the panel!
+                            "establishedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    userRef,
                     mapOf(
-                        "ownerUid" to uid,
-                        "ownerUsername" to cleanUsername,
-                        "registrationOpen" to false, // Keep closed until Magdy explicitly opens it from inside the panel!
-                        "establishedAt" to FieldValue.serverTimestamp(),
+                        "uid" to uid,
+                        "username" to cleanUsername,
+                        "displayName" to trimmedName,
+                        "bio" to trimmedBio,
+                        "role" to resolvedRole.name,
+                        "accountStatus" to AccountStatus.ACTIVE.name,
+                        "privacyLastSeen" to PrivacyLevel.FRIENDS.name,
+                        "privacyPhoto" to PrivacyLevel.EVERYONE.name,
+                        "privacyStories" to PrivacyLevel.FRIENDS.name,
+                        "online" to true,
+                        "appVersionCode" to appVersionCode,
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+
+                tx.set(
+                    unameRef,
+                    mapOf(
+                        "uid" to uid,
+                        "username" to cleanUsername,
+                        "displayName" to trimmedName,
+                        "bio" to trimmedBio,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    privateRef,
+                    mapOf(
+                        "uid" to uid,
+                        "email" to email.take(200),
+                        "emailVerified" to emailVerified,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            val role = resolvedRole
+            if (alreadyExisted) {
+                return Result.success(role)
             }
-
-            val userRef = db.collection("users").document(uid)
-            batch.set(
-                userRef,
-                mapOf(
-                    "uid" to uid,
-                    "username" to cleanUsername,
-                    "displayName" to trimmedName,
-                    "bio" to trimmedBio,
-                    "role" to role.name,
-                    "accountStatus" to AccountStatus.ACTIVE.name,
-                    "privacyLastSeen" to PrivacyLevel.FRIENDS.name,
-                    "privacyPhoto" to PrivacyLevel.EVERYONE.name,
-                    "privacyStories" to PrivacyLevel.FRIENDS.name,
-                    "online" to true,
-                    "appVersionCode" to appVersionCode,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            batch.set(
-                unameRef,
-                mapOf(
-                    "uid" to uid,
-                    "username" to cleanUsername,
-                    "displayName" to trimmedName,
-                    "bio" to trimmedBio,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            val privateRef = userRef.collection("private").document("account")
-            batch.set(
-                privateRef,
-                mapOf(
-                    "uid" to uid,
-                    "email" to email.take(200),
-                    "emailVerified" to emailVerified,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            batch.commit().await()
 
             if (shouldBootstrapOwner) {
                 db.collection("system").document("config").set(
@@ -270,124 +281,58 @@ class RysalRepository(
     ): Result<Unit> {
         val trimmedName = displayName.trim().take(60)
         val trimmedBio = bio.trim().take(200)
-
-        if (trimmedName.isBlank()) {
-            return Result.failure(IllegalArgumentException("الاسم مطلوب"))
-        }
-        if (!isValidUsernameFormat(username)) {
-            return Result.failure(IllegalArgumentException("اسم المستخدم يجب أن يكون 3-24 حرفًا إنجليزيًا صغيرًا أو أرقام أو _"))
-        }
-        val newUsername = normalizeUsername(username)
-
+        if (trimmedName.isBlank()) return Result.failure(IllegalArgumentException("الاسم مطلوب"))
         if (avatarInline != null && avatarInline.length > 120_000) {
             return Result.failure(IllegalArgumentException("حجم الصورة أكبر من الحد المسموح بعد الضغط"))
         }
-
         return try {
             val uid = requireUid()
             val userRef = db.collection("users").document(uid)
-            val lockRef = db.collection("system").document("owner_lock")
-            val usernames = db.collection("usernames")
-            val avatarRef = db.collection("userAvatars").document(uid)
+            var authoritativeUsername = normalizeUsername(username)
+            var displayNameChanged = false
 
-            db.runTransaction { transaction ->
-                val userSnapshot = transaction.get(userRef)
-                val lockSnapshot = transaction.get(lockRef)
-
-                if (!userSnapshot.exists() || userSnapshot.getString("uid") != uid) {
-                    throw IllegalStateException("تعذر العثور على ملفك الشخصي")
+            db.runTransaction { tx ->
+                displayNameChanged = false
+                val currentSnap = tx.get(userRef)
+                if (!currentSnap.exists()) {
+                    throw IllegalStateException("تعذّر العثور على ملف الحساب")
                 }
+                val oldDisplayName = currentSnap.getString("displayName").orEmpty()
+                authoritativeUsername = normalizeUsername(
+                    currentSnap.getString("username").orEmpty().ifBlank { username }
+                )
+                val unameRef = if (isValidUsernameFormat(authoritativeUsername)) {
+                    db.collection("usernames").document(authoritativeUsername)
+                } else null
+                val unameSnap = unameRef?.let { tx.get(it) }
 
-                val oldUsername = normalizeUsername(userSnapshot.getString("username").orEmpty())
-                if (!isValidUsernameFormat(oldUsername)) {
-                    throw IllegalStateException("اسم المستخدم الحالي غير صالح؛ يرجى التواصل مع الدعم")
-                }
-
-                val oldIndexRef = usernames.document(oldUsername)
-                val newIndexRef = usernames.document(newUsername)
-                val oldIndexSnapshot = transaction.get(oldIndexRef)
-                val newIndexSnapshot = if (newUsername == oldUsername) {
-                    oldIndexSnapshot
-                } else {
-                    transaction.get(newIndexRef)
-                }
-                val avatarSnapshot = transaction.get(avatarRef)
-
-                if (!oldIndexSnapshot.exists() || oldIndexSnapshot.getString("uid") != uid) {
-                    throw IllegalStateException("تعذر التحقق من حجز اسم المستخدم الحالي")
-                }
-                if (newUsername != oldUsername && newIndexSnapshot.exists()) {
-                    throw IllegalStateException("اسم المستخدم محجوز بالفعل، اختر اسمًا آخر")
-                }
-
-                val now = FieldValue.serverTimestamp()
-
-                val profilePayload = mutableMapOf<String, Any>(
-                    "username" to newUsername,
+                val payload = mutableMapOf<String, Any>(
                     "displayName" to trimmedName,
                     "bio" to trimmedBio,
-                    "updatedAt" to now
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                profilePayload["avatarInline"] = FieldValue.delete()
-
-                val indexPayload = mutableMapOf<String, Any>(
-                    "uid" to uid,
-                    "username" to newUsername,
-                    "displayName" to trimmedName,
-                    "bio" to trimmedBio,
-                    "createdAt" to (
-                        oldIndexSnapshot.get("createdAt")
-                            ?: userSnapshot.get("createdAt")
-                            ?: FieldValue.serverTimestamp()
-                    ),
-                    "updatedAt" to now
-                )
-
-                val preservedAvatar = avatarInline
-                    ?: userSnapshot.getString("avatarInline")
-                    ?: oldIndexSnapshot.getString("avatarInline")
-                    ?: avatarSnapshot.getString("imageBase64")
-
-                transaction.update(userRef, profilePayload)
-
-                if (preservedAvatar != null) {
-                    transaction.set(
-                        avatarRef,
-                        mapOf(
-                            "uid" to uid,
-                            "imageBase64" to preservedAvatar,
-                            "revision" to ((avatarSnapshot.getLong("revision") ?: 0L) + 1L),
-                            "updatedAt" to now
-                        )
-                    )
+                if (avatarInline != null) {
+                    payload["avatarInline"] = avatarInline
                 }
+                tx.update(userRef, payload)
 
-                if (newUsername == oldUsername) {
-                    val indexUpdate = mutableMapOf<String, Any>(
+                if (unameRef != null && unameSnap != null && unameSnap.exists() && unameSnap.getString("uid") == uid) {
+                    val indexPayload = mutableMapOf<String, Any>(
                         "displayName" to trimmedName,
                         "bio" to trimmedBio,
-                        "updatedAt" to now
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    indexUpdate["avatarInline"] = FieldValue.delete()
-                    transaction.update(oldIndexRef, indexUpdate)
-                } else {
-                    transaction.set(newIndexRef, indexPayload)
-                    transaction.delete(oldIndexRef)
-
-                    if (lockSnapshot.exists() && lockSnapshot.getString("ownerUid") == uid) {
-                        transaction.update(
-                            lockRef,
-                            mapOf(
-                                "ownerUsername" to newUsername,
-                                "updatedAt" to now
-                            )
-                        )
+                    if (avatarInline != null) {
+                        indexPayload["avatarInline"] = avatarInline
                     }
+                    tx.update(unameRef, indexPayload)
                 }
-
-                Unit
+                displayNameChanged = oldDisplayName != trimmedName
             }.await()
 
+            if (displayNameChanged && isValidUsernameFormat(authoritativeUsername)) {
+                propagateProfileChange(uid, trimmedName, authoritativeUsername)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -397,37 +342,202 @@ class RysalRepository(
         }
     }
 
+    /**
+     * Atomically changes the signed-in user's @username in Firestore:
+     * 1. Claims usernames/{new} only if unused (or already owned by caller).
+     * 2. Updates users/{uid}.username.
+     * 3. Deletes usernames/{old} if owned by caller.
+     * 4. Updates system/owner_lock.ownerUsername if caller is the sole OWNER.
+     * 5. Propagates the new username to conversations, friend_requests, and friends' contacts.
+     */
+    suspend fun changeUsername(rawNewUsername: String): Result<String> {
+        val cleanNew = normalizeUsername(rawNewUsername)
+        if (!isValidUsernameFormat(cleanNew)) {
+            return Result.failure(
+                IllegalArgumentException("اسم المستخدم يجب أن يكون 3-24 حرفًا إنجليزيًا صغيرًا أو أرقامًا أو _")
+            )
+        }
+        return try {
+            val uid = requireUid()
+            val userRef = db.collection("users").document(uid)
+            val newUnameRef = db.collection("usernames").document(cleanNew)
+            val lockRef = db.collection("system").document("owner_lock")
+
+            var displayNameSnapshot = ""
+            var oldUsernameSnapshot = ""
+
+            db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                if (!userSnap.exists()) {
+                    throw IllegalStateException("تعذّر العثور على ملف الحساب")
+                }
+                val currentUsername = normalizeUsername(userSnap.getString("username").orEmpty())
+                oldUsernameSnapshot = currentUsername
+                displayNameSnapshot = userSnap.getString("displayName").orEmpty().ifBlank { cleanNew }
+                val bio = userSnap.getString("bio").orEmpty()
+                val avatarInline = userSnap.getString("avatarInline")?.takeIf { it.isNotBlank() }
+
+                if (currentUsername == cleanNew) {
+                    return@runTransaction
+                }
+
+                val newSnap = tx.get(newUnameRef)
+                if (newSnap.exists() && newSnap.getString("uid") != uid) {
+                    throw IllegalStateException("اسم المستخدم @$cleanNew محجوز بالفعل")
+                }
+
+                val oldUnameRef = if (currentUsername.length >= 3) {
+                    db.collection("usernames").document(currentUsername)
+                } else null
+                val oldSnap = oldUnameRef?.let { tx.get(it) }
+                val lockSnap = tx.get(lockRef)
+
+                val newIndexPayload = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "username" to cleanNew,
+                    "displayName" to displayNameSnapshot.take(60),
+                    "bio" to bio.take(200),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (avatarInline != null && avatarInline.length <= 120_000) {
+                    newIndexPayload["avatarInline"] = avatarInline
+                }
+
+                tx.set(newUnameRef, newIndexPayload)
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "username" to cleanNew,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (oldUnameRef != null && oldSnap != null && oldSnap.exists() &&
+                    oldSnap.getString("uid") == uid && currentUsername != cleanNew
+                ) {
+                    tx.delete(oldUnameRef)
+                }
+                if (lockSnap.exists() && lockSnap.getString("ownerUid") == uid) {
+                    tx.update(
+                        lockRef,
+                        mapOf(
+                            "ownerUsername" to cleanNew,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+
+            if (oldUsernameSnapshot != cleanNew) {
+                propagateProfileChange(uid, displayNameSnapshot, cleanNew)
+            }
+            Result.success(cleanNew)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "usernames/$cleanNew")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun propagateProfileChange(uid: String, displayName: String, newUsername: String) {
+        val safeName = displayName.trim().take(60).ifBlank { newUsername }
+        // 1. Update participantNames & participantUsernames across ALL caller's conversations (chunked batches of 400)
+        try {
+            val convSnap = db.collection("conversations")
+                .whereArrayContains("memberUids", uid)
+                .get().await()
+            for (chunk in convSnap.documents.chunked(400)) {
+                val batch = db.batch()
+                for (doc in chunk) {
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "participantUsernames.$uid" to newUsername,
+                            "participantNames.$uid" to safeName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+        } catch (_: Exception) {
+            // Best-effort propagation; main user & usernames index already committed atomically
+        }
+
+        // 2. Update caller's username & displayName across ALL friend_requests (chunked batches of 400)
+        try {
+            val reqSnap = db.collection("friend_requests")
+                .whereArrayContains("memberUids", uid)
+                .get().await()
+            val pendingUpdates = reqSnap.documents.mapNotNull { doc ->
+                val fromUid = doc.getString("fromUid")
+                val toUid = doc.getString("toUid")
+                val updates = when (uid) {
+                    fromUid -> mapOf(
+                        "fromUsername" to newUsername,
+                        "fromDisplayName" to safeName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    toUid -> mapOf(
+                        "toUsername" to newUsername,
+                        "toDisplayName" to safeName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    else -> null
+                }
+                if (updates != null) doc.reference to updates else null
+            }
+            for (chunk in pendingUpdates.chunked(400)) {
+                val batch = db.batch()
+                for ((ref, updates) in chunk) {
+                    batch.update(ref, updates)
+                }
+                batch.commit().await()
+            }
+        } catch (_: Exception) {
+            // Best-effort propagation
+        }
+
+        // 3. Update my username & displayName inside each friend's contact entry for me
+        try {
+            val contactsSnap = db.collection("users").document(uid).collection("contacts").get().await()
+            for (doc in contactsSnap.documents) {
+                val friendUid = doc.getString("friendUid") ?: doc.id
+                if (friendUid.isBlank() || friendUid == uid) continue
+                try {
+                    val peerContactRef = db.collection("users").document(friendUid)
+                        .collection("contacts").document(uid)
+                    peerContactRef.update(
+                        mapOf(
+                            "friendUsername" to newUsername,
+                            "friendDisplayName" to safeName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } catch (_: Exception) {
+                    // Peer may have removed caller from contacts
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort propagation
+        }
+    }
+
     suspend fun updatePrivacy(
         lastSeen: PrivacyLevel,
         photo: PrivacyLevel,
         stories: PrivacyLevel
     ): Result<Unit> = try {
         val uid = requireUid()
-        val userRef = db.collection("users").document(uid)
-        val avatarRef = db.collection("userAvatars").document(uid)
-        val privacyUpdates = mapOf(
+        db.collection("users").document(uid).update(
+            mapOf(
                 "privacyLastSeen" to lastSeen.name,
                 "privacyPhoto" to photo.name,
                 "privacyStories" to stories.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        db.runTransaction { transaction ->
-            val userSnapshot = transaction.get(userRef)
-            val avatarSnapshot = transaction.get(avatarRef)
-            transaction.update(userRef, privacyUpdates)
-
-            if (userSnapshot.getString("privacyPhoto") != photo.name && avatarSnapshot.exists()) {
-                val revision = avatarSnapshot.getLong("revision") ?: 0L
-                transaction.update(
-                    avatarRef,
-                    mapOf(
-                        "revision" to (revision + 1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-            Unit
-        }.await()
+        ).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -591,59 +701,71 @@ class RysalRepository(
         val uid = requireUid()
         if (target.uid == uid) return Result.failure(IllegalArgumentException("لا يمكنك إضافة نفسك"))
 
-        // Prevent sending request to an existing friend
-        val contactSnap = db.collection("users").document(uid)
-            .collection("contacts").document(target.uid).get().await()
-        if (contactSnap.exists()) {
-            val relation = contactSnap.getString("relation")
-            return if (relation == ContactRelation.BLOCKED.name) {
-                Result.failure(IllegalStateException("هذا المستخدم محظور في قائمتك — ألغِ الحظر أولًا"))
-            } else {
-                Result.failure(IllegalStateException("أنتما أصدقاء بالفعل"))
-            }
-        }
-
-        // Check if target already sent a pending request to me (reverse ID)
+        val contactRef = db.collection("users").document(uid).collection("contacts").document(target.uid)
         val reverseRef = db.collection("friend_requests").document("${target.uid}_${uid}")
-        val reverseSnap = reverseRef.get().await()
-        if (reverseSnap.exists()) {
-            val revStatus = reverseSnap.getString("status")
-            if (revStatus == FriendRequestStatus.PENDING.name) {
-                return Result.failure(IllegalStateException("لديك طلب صداقة وارد من @${target.username} بالفعل — اقبله من قسم الطلبات الواردة"))
-            }
-            if (revStatus == FriendRequestStatus.ACCEPTED.name) {
-                return Result.failure(IllegalStateException("أنتما أصدقاء بالفعل"))
-            }
-        }
+        val reqRef = db.collection("friend_requests").document("${uid}_${target.uid}")
 
-        val reqId = "${uid}_${target.uid}"
-        val ref = db.collection("friend_requests").document(reqId)
-        val existing = ref.get().await()
-        if (existing.exists()) {
-            val status = existing.getString("status")
-            if (status == FriendRequestStatus.PENDING.name) {
-                return Result.failure(IllegalStateException("تم إرسال طلب صداقة مسبقًا وينتظر القبول"))
-            }
-            if (status == FriendRequestStatus.ACCEPTED.name) {
-                return Result.failure(IllegalStateException("أنتما أصدقاء بالفعل"))
-            }
-            ref.update(mapOf("status" to FriendRequestStatus.PENDING.name, "updatedAt" to FieldValue.serverTimestamp())).await()
-        } else {
-            ref.set(
-                mapOf(
-                    "fromUid" to uid,
-                    "toUid" to target.uid,
-                    "fromUsername" to me.username,
-                    "fromDisplayName" to me.displayName,
-                    "toUsername" to target.username,
-                    "toDisplayName" to target.displayName,
-                    "status" to FriendRequestStatus.PENDING.name,
-                    "memberUids" to listOf(uid, target.uid),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+        db.runTransaction { tx ->
+            val contactSnap = tx.get(contactRef)
+            if (contactSnap.exists()) {
+                val relation = contactSnap.getString("relation")
+                throw IllegalStateException(
+                    if (relation == ContactRelation.BLOCKED.name) {
+                        "هذا المستخدم محظور في قائمتك — ألغِ الحظر أولًا"
+                    } else {
+                        "أنتما أصدقاء بالفعل"
+                    }
                 )
-            ).await()
-        }
+            }
+
+            val reverseSnap = tx.get(reverseRef)
+            if (reverseSnap.exists()) {
+                when (reverseSnap.getString("status")) {
+                    FriendRequestStatus.PENDING.name ->
+                        throw IllegalStateException("لديك طلب صداقة وارد من @${target.username} بالفعل — اقبله من قسم الطلبات الواردة")
+                    FriendRequestStatus.ACCEPTED.name ->
+                        throw IllegalStateException("أنتما أصدقاء بالفعل")
+                }
+            }
+
+            val existing = tx.get(reqRef)
+            if (existing.exists()) {
+                val status = existing.getString("status")
+                if (status == FriendRequestStatus.PENDING.name) {
+                    throw IllegalStateException("تم إرسال طلب صداقة مسبقًا وينتظر القبول")
+                }
+                if (status == FriendRequestStatus.ACCEPTED.name) {
+                    throw IllegalStateException("أنتما أصدقاء بالفعل")
+                }
+                tx.update(
+                    reqRef,
+                    mapOf(
+                        "status" to FriendRequestStatus.PENDING.name,
+                        "fromUsername" to me.username,
+                        "fromDisplayName" to me.displayName,
+                        "toUsername" to target.username,
+                        "toDisplayName" to target.displayName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                tx.set(
+                    reqRef,
+                    mapOf(
+                        "fromUid" to uid,
+                        "toUid" to target.uid,
+                        "fromUsername" to me.username,
+                        "fromDisplayName" to me.displayName,
+                        "toUsername" to target.username,
+                        "toDisplayName" to target.displayName,
+                        "status" to FriendRequestStatus.PENDING.name,
+                        "memberUids" to listOf(uid, target.uid),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -652,42 +774,84 @@ class RysalRepository(
         Result.failure(e)
     }
 
+    suspend fun cancelFriendRequest(request: FriendRequest): Result<Unit> = try {
+        val uid = requireUid()
+        if (request.fromUid != uid) return Result.failure(IllegalStateException("غير مصرح بإلغاء هذا الطلب"))
+        val reqRef = db.collection("friend_requests").document(request.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(reqRef)
+            if (!snap.exists()) throw IllegalStateException("الطلب لم يعد موجودًا")
+            val currentStatus = snap.getString("status")
+            if (currentStatus != FriendRequestStatus.PENDING.name) {
+                throw IllegalStateException("تم تحديث حالة الطلب بالفعل")
+            }
+            if (snap.getString("fromUid") != uid) {
+                throw IllegalStateException("غير مصرح بإلغاء هذا الطلب")
+            }
+            tx.update(
+                reqRef,
+                mapOf(
+                    "status" to FriendRequestStatus.CANCELLED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "friend_requests/${request.id}")
+        Result.failure(e)
+    }
+
     suspend fun respondToFriendRequest(request: FriendRequest, accept: Boolean): Result<Unit> = try {
         val uid = requireUid()
         if (request.toUid != uid) return Result.failure(IllegalStateException("غير مصرح"))
-        val batch = db.batch()
         val reqRef = db.collection("friend_requests").document(request.id)
         val newStatus = if (accept) FriendRequestStatus.ACCEPTED.name else FriendRequestStatus.REJECTED.name
-        batch.update(reqRef, mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
-        if (accept) {
-            val myContactRef = db.collection("users").document(uid).collection("contacts").document(request.fromUid)
-            batch.set(
-                myContactRef,
-                mapOf(
-                    "ownerUid" to uid,
-                    "friendUid" to request.fromUid,
-                    "friendUsername" to request.fromUsername,
-                    "friendDisplayName" to request.fromDisplayName,
-                    "relation" to ContactRelation.FRIEND.name,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+        db.runTransaction { tx ->
+            val snap = tx.get(reqRef)
+            if (!snap.exists()) throw IllegalStateException("الطلب لم يعد موجودًا")
+            if (snap.getString("toUid") != uid) throw IllegalStateException("غير مصرح")
+            if (snap.getString("status") != FriendRequestStatus.PENDING.name) {
+                throw IllegalStateException("هذا الطلب لم يعد معلّقًا")
+            }
+            val fromUid = snap.getString("fromUid") ?: request.fromUid
+            val fromUsername = snap.getString("fromUsername") ?: request.fromUsername
+            val fromDisplayName = snap.getString("fromDisplayName") ?: request.fromDisplayName
+            val toUsername = snap.getString("toUsername") ?: request.toUsername
+            val toDisplayName = snap.getString("toDisplayName") ?: request.toDisplayName
+
+            tx.update(reqRef, mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
+            if (accept) {
+                val myContactRef = db.collection("users").document(uid).collection("contacts").document(fromUid)
+                tx.set(
+                    myContactRef,
+                    mapOf(
+                        "ownerUid" to uid,
+                        "friendUid" to fromUid,
+                        "friendUsername" to fromUsername,
+                        "friendDisplayName" to fromDisplayName,
+                        "relation" to ContactRelation.FRIEND.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            val peerContactRef = db.collection("users").document(request.fromUid).collection("contacts").document(uid)
-            batch.set(
-                peerContactRef,
-                mapOf(
-                    "ownerUid" to request.fromUid,
-                    "friendUid" to uid,
-                    "friendUsername" to request.toUsername,
-                    "friendDisplayName" to request.toDisplayName,
-                    "relation" to ContactRelation.FRIEND.name,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                val peerContactRef = db.collection("users").document(fromUid).collection("contacts").document(uid)
+                tx.set(
+                    peerContactRef,
+                    mapOf(
+                        "ownerUid" to fromUid,
+                        "friendUid" to uid,
+                        "friendUsername" to toUsername,
+                        "friendDisplayName" to toDisplayName,
+                        "relation" to ContactRelation.FRIEND.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-        }
-        batch.commit().await()
+            }
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -711,7 +875,62 @@ class RysalRepository(
 
     suspend fun removeContact(friendUid: String): Result<Unit> = try {
         val uid = requireUid()
-        db.collection("users").document(uid).collection("contacts").document(friendUid).delete().await()
+        if (friendUid.isBlank() || friendUid == uid) {
+            return Result.failure(IllegalArgumentException("معرّف الصديق غير صالح"))
+        }
+        val myContactRef = db.collection("users").document(uid).collection("contacts").document(friendUid)
+        val peerContactRef = db.collection("users").document(friendUid).collection("contacts").document(uid)
+        val reqABRef = db.collection("friend_requests").document("${uid}_${friendUid}")
+        val reqBARef = db.collection("friend_requests").document("${friendUid}_${uid}")
+
+        suspend fun runLocalOnlyRemoval() {
+            db.runTransaction { tx ->
+                val mySnap = tx.get(myContactRef)
+                val reqAB = tx.get(reqABRef)
+                val reqBA = tx.get(reqBARef)
+                if (mySnap.exists()) tx.delete(myContactRef)
+                if (reqAB.exists() && reqAB.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    tx.delete(reqABRef)
+                }
+                if (reqBA.exists() && reqBA.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    tx.delete(reqBARef)
+                }
+            }.await()
+        }
+
+        // First try atomic mutual removal (deletes both FRIEND docs + any ACCEPTED request in one commit).
+        var mutualFailedDueToPeer = false
+        try {
+            db.runTransaction { tx ->
+                val mySnap = tx.get(myContactRef)
+                val reqAB = tx.get(reqABRef)
+                val reqBA = tx.get(reqBARef)
+                if (!mySnap.exists()) return@runTransaction
+                val relation = mySnap.getString("relation")
+                tx.delete(myContactRef)
+                if (relation == ContactRelation.FRIEND.name) {
+                    tx.delete(peerContactRef)
+                }
+                if (reqAB.exists() && reqAB.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    tx.delete(reqABRef)
+                }
+                if (reqBA.exists() && reqBA.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    tx.delete(reqBARef)
+                }
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            // Peer already removed us or holds a BLOCKED record (never allowed to delete peer's BLOCKED doc).
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                mutualFailedDueToPeer = true
+            } else {
+                throw e
+            }
+        }
+        if (mutualFailedDueToPeer) {
+            runLocalOnlyRemoval()
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -744,7 +963,8 @@ class RysalRepository(
                             lastMessageAtMs = c.lastMessageAt?.toDate()?.time ?: 0L,
                             pinned = uid in c.pinnedBy,
                             archived = uid in c.archivedBy,
-                            muted = uid in c.mutedBy
+                            muted = uid in c.mutedBy,
+                            unreadCount = c.unreadCountFor(uid).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                         )
                     }
                 )
@@ -758,41 +978,53 @@ class RysalRepository(
                 throw error
             }
 
+    suspend fun getCachedConversations(): List<CachedConversationEntity> =
+        try { cacheDao.getAllConversations() } catch (_: Exception) { emptyList() }
+
     suspend fun getOrCreateDirectConversation(me: UserProfile, friend: ContactEntry): Result<Conversation> = try {
         val uid = requireUid()
+        if (friend.friendUid.isBlank() || friend.friendUid == uid) {
+            return Result.failure(IllegalArgumentException("معرّف الطرف الآخر غير صالح"))
+        }
         val convId = directConversationId(uid, friend.friendUid)
         val ref = db.collection("conversations").document(convId)
-        val snap = ref.get().await()
-        if (snap.exists()) {
-            val conv = snap.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)!!
-            Result.success(conv)
-        } else {
-            val members = listOf(uid, friend.friendUid).sorted()
-            val payload = mapOf(
-                "type" to ConversationType.DIRECT.name,
-                "memberUids" to members,
-                "adminUids" to members,
-                "ownerUid" to uid,
-                "title" to "",
-                "description" to "",
-                "inviteCode" to "",
-                "participantNames" to mapOf(uid to me.displayName, friend.friendUid to friend.friendDisplayName),
-                "participantUsernames" to mapOf(uid to me.username, friend.friendUid to friend.friendUsername),
-                "lastMessageText" to "",
-                "lastMessageType" to MessageType.TEXT.name,
-                "lastMessageSenderUid" to uid,
-                "lastMessageAt" to FieldValue.serverTimestamp(),
-                "archivedBy" to emptyList<String>(),
-                "mutedBy" to emptyList<String>(),
-                "pinnedBy" to emptyList<String>(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            ref.set(payload).await()
+        var createdNew = false
+        db.runTransaction { tx ->
+            createdNew = false
+            val snap = tx.get(ref)
+            if (!snap.exists()) {
+                createdNew = true
+                val members = listOf(uid, friend.friendUid).sorted()
+                val payload = mapOf(
+                    "type" to ConversationType.DIRECT.name,
+                    "memberUids" to members,
+                    "adminUids" to members,
+                    "ownerUid" to uid,
+                    "title" to "",
+                    "description" to "",
+                    "inviteCode" to "",
+                    "participantNames" to mapOf(uid to me.displayName, friend.friendUid to friend.friendDisplayName),
+                    "participantUsernames" to mapOf(uid to me.username, friend.friendUid to friend.friendUsername),
+                    "lastMessageText" to "",
+                    "lastMessageType" to MessageType.TEXT.name,
+                    "lastMessageSenderUid" to uid,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to members.associateWith { 0L },
+                    "archivedBy" to emptyList<String>(),
+                    "mutedBy" to emptyList<String>(),
+                    "pinnedBy" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(ref, payload)
+            }
+        }.await()
+        if (createdNew) {
             recordMetric(OwnerMetricType.CONVERSATION_CREATE)
-            val created = ref.get().await().toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)!!
-            Result.success(created)
         }
+        val conv = ref.get().await().toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: throw IllegalStateException("تعذّر تحميل المحادثة")
+        Result.success(conv)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -835,6 +1067,7 @@ class RysalRepository(
                     "lastMessageType" to MessageType.SYSTEM.name,
                     "lastMessageSenderUid" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to memberUids.associateWith { 0L },
                     "archivedBy" to emptyList<String>(),
                     "mutedBy" to emptyList<String>(),
                     "pinnedBy" to emptyList<String>(),
@@ -855,16 +1088,18 @@ class RysalRepository(
 
     suspend fun toggleConversationFlag(conv: Conversation, field: String): Result<Unit> = try {
         val uid = requireUid()
-        val current = when (field) {
-            "pinnedBy" -> conv.pinnedBy
-            "archivedBy" -> conv.archivedBy
-            "mutedBy" -> conv.mutedBy
-            else -> return Result.failure(IllegalArgumentException("Unknown flag"))
+        if (field != "pinnedBy" && field != "archivedBy" && field != "mutedBy") {
+            return Result.failure(IllegalArgumentException("Unknown flag"))
         }
-        val next = if (uid in current) current - uid else current + uid
-        db.collection("conversations").document(conv.id)
-            .update(mapOf(field to next, "updatedAt" to FieldValue.serverTimestamp()))
-            .await()
+        val convRef = db.collection("conversations").document(conv.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(convRef)
+            if (!snap.exists()) return@runTransaction
+            val raw = snap.get(field) as? List<*>
+            val current = raw?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val next = if (uid in current) current - uid else (current + uid).take(50)
+            tx.update(convRef, mapOf(field to next, "updatedAt" to FieldValue.serverTimestamp()))
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -888,37 +1123,53 @@ class RysalRepository(
         Result.failure(e)
     }
 
-    suspend fun updateGroupInfo(conv: Conversation, title: String, description: String): Result<Unit> = try {
-        db.collection("conversations").document(conv.id).update(
-            mapOf(
-                "title" to title.trim().take(80),
-                "description" to description.trim().take(300),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "conversations/${conv.id}")
-        Result.failure(e)
+    suspend fun updateGroupInfo(conv: Conversation, title: String, description: String): Result<Unit> {
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("اسم المجموعة لا يمكن أن يكون فارغًا"))
+        }
+        return try {
+            db.collection("conversations").document(conv.id).update(
+                mapOf(
+                    "title" to cleanTitle,
+                    "description" to description.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "conversations/${conv.id}")
+            Result.failure(e)
+        }
     }
 
     suspend fun leaveGroup(conv: Conversation): Result<Unit> = try {
         val uid = requireUid()
-        if (conv.memberUids.size <= 1) {
-            return Result.failure(IllegalStateException("أنت العضو الوحيد — يمكنك حذف المجموعة بدل المغادرة"))
-        }
-        val nextAdmins = conv.adminUids.filter { it != uid }.ifEmpty {
-            listOf(conv.memberUids.first { it != uid })
-        }
-        db.collection("conversations").document(conv.id).update(
-            mapOf(
-                "memberUids" to conv.memberUids.filter { it != uid },
-                "adminUids" to nextAdmins,
-                "updatedAt" to FieldValue.serverTimestamp()
+        val convRef = db.collection("conversations").document(conv.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(convRef)
+            if (!snap.exists()) throw IllegalStateException("المحادثة غير موجودة")
+            val members = (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            if (uid !in members) return@runTransaction
+            if (members.size <= 1) {
+                throw IllegalStateException("أنت العضو الوحيد — يمكنك حذف المجموعة بدل المغادرة")
+            }
+            val nextMembers = members.filter { it != uid }
+            val admins = (snap.get("adminUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val nextAdmins = admins.filter { it != uid }.ifEmpty {
+                listOf(nextMembers.first())
+            }
+            tx.update(
+                convRef,
+                mapOf(
+                    "memberUids" to nextMembers,
+                    "adminUids" to nextAdmins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        ).await()
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -945,10 +1196,11 @@ class RysalRepository(
             .snapshots()
             .map { snap ->
                 val nowMs = System.currentTimeMillis()
-                val list = snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .filterNot { isHiddenSystemMessage(it) }
-                    .filter { m -> m.expiresAtMs == null || m.expiresAtMs <= 0L || m.expiresAtMs > nowMs }
-                    .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                val list = com.example.data.model.sortMessagesChronologically(
+                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filterNot { isHiddenSystemMessage(it) }
+                        .filter { m -> m.expiresAtMs == null || m.expiresAtMs <= 0L || m.expiresAtMs > nowMs }
+                )
                 // Persist messages locally in Room so history remains readable offline / after restart
                 cacheDao.upsertMessages(
                     list.map { m ->
@@ -964,7 +1216,8 @@ class RysalRepository(
                             voiceDurationSec = m.voiceDurationSec ?: 0L,
                             attachmentName = m.attachmentName.orEmpty(),
                             pendingUpload = false,
-                            retryCount = 0
+                            retryCount = 0,
+                            starredByMe = m.isStarredBy(currentUid)
                         )
                     }
                 )
@@ -1003,6 +1256,21 @@ class RysalRepository(
         val uid = try { requireUid() } catch (e: Exception) { return Result.failure(e) }
         val messageId = existingMessageId ?: "msg_${UUID.randomUUID().toString().replace("-", "")}"
         val cleanText = text.trim().take(4000)
+        if (type == MessageType.TEXT && cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("لا يمكن إرسال رسالة فارغة"))
+        }
+        if (type == MessageType.IMAGE && mediaInlineData.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("بيانات الصورة غير مكتملة — تعذّر الإرسال"))
+        }
+        if (type == MessageType.VOICE && mediaInlineData.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("الرسالة الصوتية تتجاوز حد Firestore المباشر (تتطلب Firebase Storage) أو غير مكتملة"))
+        }
+        if (mediaInlineData != null && mediaInlineData.length > 500_000) {
+            return Result.failure(IllegalArgumentException("حجم الوسائط يتجاوز الحد المباشر المسموح داخل Firestore"))
+        }
+        if ((type == MessageType.FILE || type == MessageType.VIDEO) && attachmentName.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("بيانات المرفق غير مكتملة"))
+        }
 
         // Persist in Room offline queue FIRST so zero messages can ever be lost!
         val pending = PendingOutgoingEntity(
@@ -1080,6 +1348,7 @@ class RysalRepository(
                 "editHistory" to emptyList<String>(),
                 "reactions" to emptyMap<String, String>(),
                 "reactionNames" to emptyMap<String, String>(),
+                "starredBy" to emptyMap<String, Boolean>(),
                 "topicId" to topicId,
                 "isAnnouncement" to isAnnouncement,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -1094,22 +1363,53 @@ class RysalRepository(
                 else -> pending.text.take(200)
             }
 
-            // Use set with deterministic messageId (idempotent retry — never duplicates!)
-            val batch = db.batch()
-            batch.set(msgRef, payload)
-            batch.update(
-                convRef,
-                mapOf(
-                    "lastMessageText" to preview.take(240),
-                    "lastMessageType" to pending.type,
-                    "lastMessageSenderUid" to pending.senderUid,
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "typingUid" to "",
-                    "updatedAt" to FieldValue.serverTimestamp()
+            // Idempotent transaction: never double-increments unreadCounts on retry or restart!
+            var wasAlreadyCommitted = false
+            db.runTransaction { tx ->
+                val existingMsg = tx.get(msgRef)
+                if (existingMsg.exists()) {
+                    wasAlreadyCommitted = true
+                    return@runTransaction
+                }
+                val convSnap = tx.get(convRef)
+                if (!convSnap.exists()) {
+                    throw IllegalStateException("المحادثة لم تعد موجودة")
+                }
+                @Suppress("UNCHECKED_CAST")
+                val rawUnread = convSnap.get("unreadCounts") as? Map<String, Any?> ?: emptyMap()
+                val rawConvMembers = convSnap.get("memberUids") as? List<*>
+                val activeMembers = rawConvMembers?.mapNotNull { it as? String }?.ifEmpty { members } ?: members
+
+                val nextUnread = mutableMapOf<String, Long>()
+                rawUnread.forEach { (k, v) ->
+                    val n = (v as? Number)?.toLong() ?: 0L
+                    if (k.isNotBlank()) nextUnread[k] = n.coerceAtLeast(0L)
+                }
+                nextUnread[pending.senderUid] = 0L
+                for (memberUid in activeMembers) {
+                    if (memberUid != pending.senderUid) {
+                        nextUnread[memberUid] = (nextUnread[memberUid] ?: 0L) + 1L
+                    }
+                }
+
+                tx.set(msgRef, payload)
+                tx.update(
+                    convRef,
+                    mapOf(
+                        "lastMessageId" to pending.messageId,
+                        "lastMessageText" to preview.take(240),
+                        "lastMessageType" to pending.type,
+                        "lastMessageSenderUid" to pending.senderUid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadCounts" to nextUnread,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+            }.await()
             cacheDao.deletePending(pending.messageId)
+            if (wasAlreadyCommitted) {
+                return Result.success(pending.messageId)
+            }
 
             val metric = when (pending.type) {
                 MessageType.VOICE.name -> OwnerMetricType.VOICE_SENT
@@ -1146,51 +1446,91 @@ class RysalRepository(
         val uid = auth.currentUser?.uid ?: return
         val toUpdate = messages.filter {
             !isHiddenSystemMessage(it) &&
+                it.id.isNotBlank() &&
                 it.senderUid != uid && !it.deletedForAll &&
                 ((uid !in it.deliveredToUids) || (markRead && uid !in it.readByUids))
-        }.take(25)
-        if (toUpdate.isEmpty()) return
-        try {
-            val batch = db.batch()
-            for (msg in toUpdate) {
-                val delivered = (msg.deliveredToUids + uid).distinct().take(50)
-                val read = if (markRead) (msg.readByUids + uid).distinct().take(50) else msg.readByUids
-                val newStatus = if (read.isNotEmpty()) MessageStatus.READ.name else MessageStatus.DELIVERED.name
-                val ref = db.collection("conversations").document(conversationId)
-                    .collection("messages").document(msg.id)
-                batch.update(
-                    ref,
-                    mapOf(
-                        "deliveredToUids" to delivered,
-                        "readByUids" to read,
-                        "status" to newStatus,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+        }
+        if (toUpdate.isNotEmpty()) {
+            try {
+                // Chunk in batches of 400 with atomic FieldValue.arrayUnion so concurrent group readers never overwrite each other
+                for (chunk in toUpdate.chunked(400)) {
+                    val batch = db.batch()
+                    for (msg in chunk) {
+                        val ref = db.collection("conversations").document(conversationId)
+                            .collection("messages").document(msg.id)
+                        val updates = mutableMapOf<String, Any>(
+                            "deliveredToUids" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (markRead) {
+                            updates["readByUids"] = FieldValue.arrayUnion(uid)
+                            updates["status"] = MessageStatus.READ.name
+                        } else if (msg.status != MessageStatus.READ.name) {
+                            updates["status"] = MessageStatus.DELIVERED.name
+                        }
+                        batch.update(ref, updates)
+                    }
+                    batch.commit().await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Safe ignore during teardown
             }
-            batch.commit().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Safe ignore during teardown
+        }
+        if (markRead) {
+            resetUnreadCount(conversationId)
         }
     }
 
-    suspend fun editMessage(conversationId: String, messageId: String, newText: String): Result<Unit> = try {
-        db.collection("conversations").document(conversationId).collection("messages").document(messageId)
-            .update(
-                mapOf(
-                    "text" to newText.trim().take(4000),
-                    "edited" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "messages/$messageId")
-        Result.failure(e)
+    suspend fun resetUnreadCount(conversationId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val convRef = db.collection("conversations").document(conversationId)
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(convRef)
+                if (!snap.exists()) return@runTransaction
+                @Suppress("UNCHECKED_CAST")
+                val rawUnread = snap.get("unreadCounts") as? Map<String, Any?> ?: emptyMap()
+                val currentCount = (rawUnread[uid] as? Number)?.toLong() ?: 0L
+                if (currentCount > 0L) {
+                    tx.update(
+                        convRef,
+                        mapOf(
+                            "unreadCounts.$uid" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Safe ignore if offline or already disposed
+        }
+    }
+
+    suspend fun editMessage(conversationId: String, messageId: String, newText: String): Result<Unit> {
+        val clean = newText.trim().take(4000)
+        if (clean.isBlank()) {
+            return Result.failure(IllegalArgumentException("لا يمكن ترك الرسالة فارغة"))
+        }
+        return try {
+            db.collection("conversations").document(conversationId).collection("messages").document(messageId)
+                .update(
+                    mapOf(
+                        "text" to clean,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "messages/$messageId")
+            Result.failure(e)
+        }
     }
 
     suspend fun deleteMessageForAll(conversationId: String, messageId: String): Result<Unit> = try {
@@ -1213,13 +1553,26 @@ class RysalRepository(
 
     suspend fun deleteMessageForMe(conversationId: String, msg: ChatMessage): Result<Unit> = try {
         val uid = requireUid()
-        db.collection("conversations").document(conversationId).collection("messages").document(msg.id)
-            .update(
-                mapOf(
-                    "deletedForUids" to (msg.deletedForUids + uid).distinct().take(50),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+        val ref = db.collection("conversations").document(conversationId).collection("messages").document(msg.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) return@runTransaction
+            val existingDeleted = (snap.get("deletedForUids") as? List<*>)
+                ?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val updates = mutableMapOf<String, Any>(
+                "deletedForUids" to (existingDeleted + uid).distinct().take(50),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            @Suppress("UNCHECKED_CAST")
+            val existingStars = (snap.get("starredBy") as? Map<String, Any?>)
+                ?.mapValues { it.value == true }
+                ?.filterValues { it }
+                ?.toMutableMap()
+            if (existingStars != null && existingStars.remove(uid) != null) {
+                updates["starredBy"] = existingStars
+            }
+            tx.update(ref, updates)
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -1228,11 +1581,79 @@ class RysalRepository(
         Result.failure(e)
     }
 
+    suspend fun toggleStarMessage(conversationId: String, msg: ChatMessage): Result<Boolean> = try {
+        val uid = requireUid()
+        val msgRef = db.collection("conversations").document(conversationId).collection("messages").document(msg.id)
+        var nowStarred = false
+        db.runTransaction { tx ->
+            val snap = tx.get(msgRef)
+            if (!snap.exists()) throw IllegalStateException("الرسالة لم تعد موجودة")
+            @Suppress("UNCHECKED_CAST")
+            val existing = (snap.get("starredBy") as? Map<String, Any?>)
+                ?.mapValues { it.value == true }
+                ?.filterValues { it }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            if (existing[uid] == true) {
+                existing.remove(uid)
+                nowStarred = false
+            } else {
+                existing[uid] = true
+                nowStarred = true
+            }
+            tx.update(
+                msgRef,
+                mapOf(
+                    "starredBy" to existing,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+        Result.success(nowStarred)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "messages/${msg.id}")
+        Result.failure(e)
+    }
+
+    fun observeStarredMessages(uid: String, conversations: List<Conversation>): Flow<List<StarredMessageItem>> {
+        if (uid.isBlank() || conversations.isEmpty()) return flowOf(emptyList())
+        // Observe ALL conversations (no 25-conversation cap) so no starred message is ever silently hidden
+        val flows = conversations.map { conv ->
+            val title = conv.displayTitle(uid)
+            val isGroup = conv.conversationType == ConversationType.GROUP
+            db.collection("conversations").document(conv.id).collection("messages")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { m -> m.isStarredBy(uid) && uid !in m.deletedForUids && !isHiddenSystemMessage(m) }
+                        .map { m ->
+                            StarredMessageItem(
+                                conversationId = conv.id,
+                                conversationTitle = title,
+                                isGroup = isGroup,
+                                message = m
+                            )
+                        }
+                }
+                .catch { emit(emptyList()) }
+        }
+        return combine(flows) { arrays ->
+            arrays.flatMap { it }
+                .sortedByDescending { it.message.createdAt?.toDate()?.time ?: 0L }
+        }
+    }
+
     suspend fun togglePinMessage(conversationId: String, msg: ChatMessage): Result<Unit> = try {
-        val nextPin = !msg.pinned
-        db.collection("conversations").document(conversationId).collection("messages").document(msg.id)
-            .update(mapOf("pinned" to nextPin, "updatedAt" to FieldValue.serverTimestamp()))
-            .await()
+        val ref = db.collection("conversations").document(conversationId).collection("messages").document(msg.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) return@runTransaction
+            val currentPin = snap.getBoolean("pinned") ?: false
+            tx.update(ref, mapOf("pinned" to !currentPin, "updatedAt" to FieldValue.serverTimestamp()))
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

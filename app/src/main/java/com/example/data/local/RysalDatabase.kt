@@ -22,7 +22,8 @@ data class CachedConversationEntity(
     val lastMessageAtMs: Long,
     val pinned: Boolean,
     val archived: Boolean,
-    val muted: Boolean
+    val muted: Boolean,
+    val unreadCount: Int = 0
 )
 
 @Entity(tableName = "cached_messages")
@@ -38,7 +39,8 @@ data class CachedMessageEntity(
     val voiceDurationSec: Long,
     val attachmentName: String,
     val pendingUpload: Boolean,
-    val retryCount: Int
+    val retryCount: Int,
+    val starredByMe: Boolean = false
 )
 
 @Entity(tableName = "pending_outgoing_messages")
@@ -80,6 +82,19 @@ data class MessageDraftEntity(
     val updatedAtMs: Long
 )
 
+@Entity(tableName = "message_reminders")
+data class MessageReminderEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val conversationTitle: String,
+    val messageId: String,
+    val messageSnippet: String,
+    val note: String,
+    val triggerAtMs: Long,
+    val fired: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface RysalCacheDao {
     @Query("SELECT * FROM cached_conversations ORDER BY pinned DESC, lastMessageAtMs DESC")
@@ -96,6 +111,9 @@ interface RysalCacheDao {
 
     @Query("SELECT * FROM cached_messages ORDER BY createdAtMs ASC")
     suspend fun getAllMessages(): List<CachedMessageEntity>
+
+    @Query("SELECT * FROM cached_messages WHERE starredByMe = 1 ORDER BY createdAtMs DESC")
+    fun observeStarredMessages(): Flow<List<CachedMessageEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMessages(items: List<CachedMessageEntity>)
@@ -114,6 +132,31 @@ interface RysalCacheDao {
 
     @Query("DELETE FROM message_drafts WHERE conversationId = :convId")
     suspend fun deleteDraft(convId: String)
+
+    // Phase 4: Message reminders
+    @Query("SELECT * FROM message_reminders ORDER BY fired ASC, triggerAtMs ASC")
+    fun observeReminders(): Flow<List<MessageReminderEntity>>
+
+    @Query("SELECT * FROM message_reminders WHERE fired = 0 ORDER BY triggerAtMs ASC")
+    fun observeActiveReminders(): Flow<List<MessageReminderEntity>>
+
+    @Query("SELECT * FROM message_reminders WHERE conversationId = :convId ORDER BY fired ASC, triggerAtMs ASC")
+    fun observeRemindersForConversation(convId: String): Flow<List<MessageReminderEntity>>
+
+    @Query("SELECT * FROM message_reminders WHERE fired = 0 ORDER BY triggerAtMs ASC")
+    suspend fun getAllPendingReminders(): List<MessageReminderEntity>
+
+    @Query("SELECT * FROM message_reminders WHERE id = :id")
+    suspend fun getReminder(id: String): MessageReminderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReminder(item: MessageReminderEntity)
+
+    @Query("UPDATE message_reminders SET fired = 1 WHERE id = :id")
+    suspend fun markReminderFired(id: String)
+
+    @Query("DELETE FROM message_reminders WHERE id = :id")
+    suspend fun deleteReminder(id: String)
 
     @Query("SELECT * FROM pending_outgoing_messages ORDER BY createdAtMs ASC")
     fun observePendingOutgoing(): Flow<List<PendingOutgoingEntity>>
@@ -155,9 +198,10 @@ interface RysalCacheDao {
         CachedMessageEntity::class,
         PendingOutgoingEntity::class,
         CachedVoiceFileEntity::class,
-        MessageDraftEntity::class
+        MessageDraftEntity::class,
+        MessageReminderEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class RysalDatabase : RoomDatabase() {
@@ -182,6 +226,34 @@ abstract class RysalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cached_conversations` ADD COLUMN `unreadCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cached_messages` ADD COLUMN `starredByMe` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `message_reminders` (
+                        `id` TEXT NOT NULL,
+                        `conversationId` TEXT NOT NULL,
+                        `conversationTitle` TEXT NOT NULL,
+                        `messageId` TEXT NOT NULL,
+                        `messageSnippet` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `triggerAtMs` INTEGER NOT NULL,
+                        `fired` INTEGER NOT NULL DEFAULT 0,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): RysalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -189,7 +261,7 @@ abstract class RysalDatabase : RoomDatabase() {
                     RysalDatabase::class.java,
                     "rysal_local_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(false)
                     .build().also { INSTANCE = it }
             }

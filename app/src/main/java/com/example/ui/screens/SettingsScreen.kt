@@ -6,9 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
@@ -42,10 +40,17 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import com.example.RysalApplication
+import com.example.data.local.MessageReminderEntity
+import com.example.ui.components.UpcomingRemindersDialog
+import com.example.ui.theme.StarMutedAccent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,6 +94,7 @@ import com.example.data.model.ContactEntry
 import com.example.data.model.PrivacyLevel
 import com.example.data.model.UserProfile
 import com.example.data.model.UserSession
+import com.example.ui.components.ChangeUsernameDialog
 import com.example.ui.components.FilterPillChip
 import com.example.ui.components.LuxuryAvatar
 import com.example.ui.components.OriginalOwnerLabel
@@ -112,7 +118,7 @@ fun SettingsScreen(
     sessions: List<UserSession>,
     activeReleases: List<AppRelease>,
     currentVersionCode: Long,
-    onUpdateProfile: (displayName: String, bio: String, username: String, avatarInline: String?, onComplete: (Boolean) -> Unit) -> Unit,
+    onUpdateProfile: (displayName: String, bio: String, avatarInline: String?) -> Unit,
     onUpdatePrivacy: (PrivacyLevel, PrivacyLevel, PrivacyLevel) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
     onChangeLanguage: (String) -> Unit,
@@ -124,7 +130,6 @@ fun SettingsScreen(
         lastSeen: PrivacyLevel,
         lastSeenAllowUids: List<String>,
         photo: PrivacyLevel,
-        photoAllowUids: List<String>,
         stories: PrivacyLevel,
         storiesAllowUids: List<String>,
         messages: PrivacyLevel,
@@ -138,13 +143,26 @@ fun SettingsScreen(
     onToggleQuickReplies: ((Boolean) -> Unit)? = null,
     onExportEncryptedBackup: (suspend (passphrase: String) -> Result<String>)? = null,
     onImportEncryptedBackup: (suspend (passphrase: String, json: String) -> Result<String>)? = null,
-    onNotify: ((String) -> Unit)? = null
+    onNotify: ((String) -> Unit)? = null,
+    profileOwnerUid: String = me.uid,
+    onChangeUsername: (suspend (String) -> Result<String>)? = null,
+    starredCount: Int = 0,
+    onOpenStarred: (() -> Unit)? = null,
+    allReminders: List<MessageReminderEntity> = emptyList(),
+    onCancelReminder: ((String) -> Unit)? = null,
+    onToggleReduceMotion: ((Boolean) -> Unit)? = null,
+    onToggleChatSounds: ((Boolean) -> Unit)? = null,
+    onToggleReactionEffects: ((Boolean) -> Unit)? = null,
+    onToggleShowTypingIndicator: ((Boolean) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
     val context = LocalContext.current
+    val app = context.applicationContext as? RysalApplication
     val scope = rememberCoroutineScope()
+    val canEditUsername = profileOwnerUid == me.uid && onChangeUsername != null
     var showEditProfile by remember { mutableStateOf(false) }
+    var showChangeUsername by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
@@ -152,6 +170,7 @@ fun SettingsScreen(
     var showDataPrefs by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showStorage by remember { mutableStateOf(false) }
+    var showUpcomingReminders by remember { mutableStateOf(false) }
 
     val latestRelease = activeReleases.firstOrNull()
     val hasUpdate = latestRelease != null && latestRelease.versionCode > currentVersionCode
@@ -212,12 +231,30 @@ fun SettingsScreen(
                                 VerifiedBlueTick(size = 19.dp)
                             }
                         }
-                        Text(
-                            text = "@${me.username}",
-                            color = rysal.accentStrong,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "@${me.username}",
+                                color = rysal.accentStrong,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (canEditUsername) {
+                                IconButton(
+                                    onClick = { showChangeUsername = true },
+                                    modifier = Modifier.testTag("view_mode_edit_username_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AlternateEmail,
+                                        contentDescription = strings.editUsername,
+                                        tint = rysal.accentStrong,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (me.bio.isNotBlank()) {
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -331,6 +368,194 @@ fun SettingsScreen(
             }
         }
 
+        // RYSAL Touch & Eye Comfort Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().testTag("settings_touch_card")
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = rysal.accentStrong,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "لمسة RYSAL وراحة العين" else "RYSAL Touch & Eye Comfort",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (strings.isArabic) "ألوان مريحة للعين، حركة هادئة، وتحكم كامل" else "Calm botanical tones, smooth motion & privacy",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = rysal.bubbleMeta
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+
+                    // Reduce motion switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !prefs.reduceMotion
+                                onToggleReduceMotion?.invoke(next) ?: scope.launch { app?.preferencesManager?.setReduceMotion(next) }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "تقليل الحركة والانتقالات" else "Reduce Motion",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (strings.isArabic) "تعطيل أو تخفيف التأثيرات الحركية لراحة العين والبطارية" else "Disable or soften animated transitions",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = rysal.bubbleMeta
+                            )
+                        }
+                        Switch(
+                            checked = prefs.reduceMotion,
+                            onCheckedChange = { next ->
+                                onToggleReduceMotion?.invoke(next) ?: scope.launch { app?.preferencesManager?.setReduceMotion(next) }
+                            },
+                            modifier = Modifier.testTag("toggle_reduce_motion")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+
+                    // Chat sounds switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !prefs.chatSoundsEnabled
+                                onToggleChatSounds?.invoke(next) ?: scope.launch { app?.preferencesManager?.setChatSoundsEnabled(next) }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "أصوات المحادثة اللطيفة" else "Gentle In-Chat Sounds",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (strings.isArabic) "نغمات هادئة عند إرسال واستقبال الرسائل داخل التطبيق" else "Subtle sound effects for sent and received messages",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = rysal.bubbleMeta
+                            )
+                        }
+                        Switch(
+                            checked = prefs.chatSoundsEnabled,
+                            onCheckedChange = { next ->
+                                onToggleChatSounds?.invoke(next) ?: scope.launch { app?.preferencesManager?.setChatSoundsEnabled(next) }
+                            },
+                            modifier = Modifier.testTag("toggle_chat_sounds")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+
+                    // Reaction effects switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !prefs.reactionEffectsEnabled
+                                onToggleReactionEffects?.invoke(next) ?: scope.launch { app?.preferencesManager?.setReactionEffectsEnabled(next) }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "تأثيرات التفاعلات البصرية" else "Reaction Visual Feedback",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (strings.isArabic) "نبض بصري خفيف عند اختيار تفاعل الإيموجي" else "Gentle scale bounce when selecting emoji reactions",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = rysal.bubbleMeta
+                            )
+                        }
+                        Switch(
+                            checked = prefs.reactionEffectsEnabled,
+                            onCheckedChange = { next ->
+                                onToggleReactionEffects?.invoke(next) ?: scope.launch { app?.preferencesManager?.setReactionEffectsEnabled(next) }
+                            },
+                            modifier = Modifier.testTag("toggle_reaction_effects")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+
+                    // Typing indicator privacy switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !prefs.showTypingIndicator
+                                onToggleShowTypingIndicator?.invoke(next) ?: scope.launch { app?.preferencesManager?.setShowTypingIndicator(next) }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "إظهار مؤشر الكتابة للآخرين" else "Send Typing Indicator",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (strings.isArabic) "مشاركة حالة 'يكتب الآن...' مع الطرف الآخر أثناء المراسلة" else "Share typing status while composing a message",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = rysal.bubbleMeta
+                            )
+                        }
+                        Switch(
+                            checked = prefs.showTypingIndicator,
+                            onCheckedChange = { next ->
+                                onToggleShowTypingIndicator?.invoke(next) ?: scope.launch { app?.preferencesManager?.setShowTypingIndicator(next) }
+                            },
+                            modifier = Modifier.testTag("toggle_typing_indicator")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+
+                    // Upcoming reminders row
+                    GroupedSettingsRow(
+                        icon = Icons.Rounded.Alarm,
+                        iconTint = rysal.accentStrong,
+                        title = if (strings.isArabic) "تذكيرات الرسائل المجدولة" else "Scheduled Message Reminders",
+                        subtitle = if (strings.isArabic) "${allReminders.size} تذكير نشط" else "${allReminders.size} active reminders",
+                        onClick = { showUpcomingReminders = true },
+                        modifier = Modifier.testTag("settings_reminders_row")
+                    )
+                }
+            }
+        }
+
         // Grouped Settings Card (WhatsApp-style clean list)
         item {
             Surface(
@@ -339,6 +564,17 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
+                    if (onOpenStarred != null) {
+                        GroupedSettingsRow(
+                            icon = Icons.Rounded.Star,
+                            iconTint = StarMutedAccent,
+                            title = strings.starredMessages,
+                            subtitle = if (strings.isArabic) "$starredCount رسالة مميزة" else "$starredCount starred",
+                            onClick = onOpenStarred,
+                            modifier = Modifier.testTag("settings_starred_messages_row")
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = rysal.dividerSubtle)
+                    }
                     GroupedSettingsRow(
                         icon = Icons.Rounded.Language,
                         iconTint = InfoBlue,
@@ -463,12 +699,8 @@ fun SettingsScreen(
     if (showEditProfile) {
         var name by remember { mutableStateOf(me.displayName) }
         var bio by remember { mutableStateOf(me.bio) }
-        var username by remember { mutableStateOf(me.username) }
         var avatar by remember { mutableStateOf<String?>(null) }
         var avatarError by remember { mutableStateOf<String?>(null) }
-        var usernameError by remember { mutableStateOf<String?>(null) }
-        var isSaving by remember { mutableStateOf(false) }
-
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 val compressed = MediaHelper.compressAvatarToBase64(context, uri)
@@ -480,63 +712,30 @@ fun SettingsScreen(
                 }
             }
         }
-
         AlertDialog(
-            onDismissRequest = { if (!isSaving) showEditProfile = false },
+            onDismissRequest = { showEditProfile = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(if (strings.isArabic) "تعديل الملف الشخصي" else "Edit Profile", color = rysal.accentStrong, fontWeight = FontWeight.Bold) },
             text = {
-                Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it.take(60) },
-                        label = { Text("الاسم الظاهر") },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "تعديل اسم المستخدم",
-                        color = rysal.accentStrong,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedTextField(
-                        value = "@$username",
-                        onValueChange = {
-                            username = it.trimStart().removePrefix("@").lowercase()
-                                .filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }
-                                .take(24)
-                            usernameError = null
-                        },
-                        label = { Text("اسم المستخدم (@username)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        isError = usernameError != null
-                    )
-                    Text(
-                        text = usernameError ?: "من 3 إلى 24 حرفًا: إنجليزي صغير أو أرقام أو _",
-                        color = if (usernameError != null) CrimsonDanger else rysal.bubbleMeta,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    OutlinedTextField(
-                        value = bio,
-                        onValueChange = { bio = it.take(200) },
-                        label = { Text("النبذة التعريفية") },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("الاسم الظاهر") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = bio, onValueChange = { bio = it.take(200) }, label = { Text("النبذة التعريفية") }, maxLines = 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    if (canEditUsername) {
+                        OutlinedButton(
+                            onClick = { showChangeUsername = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_profile_change_username_button")
+                        ) {
+                            Icon(Icons.Rounded.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp), tint = rysal.accentStrong)
+                            Spacer(Modifier.width(6.dp))
+                            Text("${strings.editUsername} (@${me.username})", color = rysal.accentStrong)
+                        }
+                    }
                     OutlinedButton(
                         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        enabled = !isSaving,
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(if (avatar != null) "تم اختيار صورة جديدة ✓" else "تغيير الصورة الشخصية", color = rysal.accentStrong)
@@ -548,38 +747,23 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isSaving,
+                    enabled = name.trim().isNotBlank(),
                     onClick = {
-                        val cleanUsername = username.trim().removePrefix("@").lowercase()
-                        if (!cleanUsername.matches(Regex("^[a-z0-9_]{3,24}$"))) {
-                            usernameError = "اسم المستخدم يجب أن يكون من 3 إلى 24 حرفًا إنجليزيًا صغيرًا أو أرقام أو _"
-                            return@TextButton
-                        }
-                        if (name.isBlank()) {
-                            usernameError = "الاسم الظاهر مطلوب"
-                            return@TextButton
-                        }
-
-                        isSaving = true
-                        onUpdateProfile(name, bio, cleanUsername, avatar) { success ->
-                            isSaving = false
-                            if (success) showEditProfile = false
-                        }
+                        onUpdateProfile(name.trim(), bio.trim(), avatar)
+                        showEditProfile = false
                     }
-                ) {
-                    Text(
-                        if (isSaving) "جارٍ الحفظ..." else strings.save,
-                        color = rysal.accentStrong,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                ) { Text(strings.save, color = if (name.trim().isNotBlank()) rysal.accentStrong else rysal.bubbleMeta, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !isSaving,
-                    onClick = { showEditProfile = false }
-                ) { Text(strings.cancel) }
-            }
+            dismissButton = { TextButton(onClick = { showEditProfile = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showChangeUsername && canEditUsername) {
+        val submitFn = onChangeUsername!!
+        ChangeUsernameDialog(
+            currentUsername = me.username,
+            onDismiss = { showChangeUsername = false },
+            onSubmit = submitFn
         )
     }
 
@@ -587,7 +771,6 @@ fun SettingsScreen(
         var lastSeen by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyLastSeen } ?: PrivacyLevel.FRIENDS) }
         val lastSeenAllow = remember { mutableStateListOf(*me.privacyLastSeenAllowUids.toTypedArray()) }
         var photo by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyPhoto } ?: PrivacyLevel.EVERYONE) }
-        val photoAllow = remember { mutableStateListOf(*me.privacyPhotoAllowUids.toTypedArray()) }
         var stories by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyStories } ?: PrivacyLevel.FRIENDS) }
         val storiesAllow = remember { mutableStateListOf(*me.privacyStoriesAllowUids.toTypedArray()) }
         var privMessages by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyMessages } ?: PrivacyLevel.EVERYONE) }
@@ -639,22 +822,8 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (strings.isArabic) "الصورة الشخصية" else "Profile photo", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(PrivacyLevel.entries) { lvl ->
+                                items(listOf(PrivacyLevel.EVERYONE, PrivacyLevel.FRIENDS, PrivacyLevel.NOBODY)) { lvl ->
                                     FilterPillChip(label = privacyLabel(lvl), selected = photo == lvl, onClick = { photo = lvl })
-                                }
-                            }
-                            if (photo == PrivacyLevel.SPECIFIC && contacts.isNotEmpty()) {
-                                Text(if (strings.isArabic) "المسموح لهم برؤية صورتك:" else "Allowed photo viewers:", style = MaterialTheme.typography.labelSmall)
-                                contacts.take(12).forEach { c ->
-                                    val checked = c.friendUid in photoAllow
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
-                                        if (checked) photoAllow.remove(c.friendUid) else photoAllow.add(c.friendUid)
-                                    }) {
-                                        Checkbox(checked = checked, onCheckedChange = {
-                                            if (it) photoAllow.add(c.friendUid) else photoAllow.remove(c.friendUid)
-                                        })
-                                        Text("${c.friendDisplayName} (@${c.friendUsername})", style = MaterialTheme.typography.bodySmall)
-                                    }
                                 }
                             }
                         }
@@ -716,7 +885,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     val adv = onUpdateAdvancedPrivacy
                     if (adv != null) {
-                        adv(lastSeen, lastSeenAllow.toList(), photo, photoAllow.toList(), stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
+                        adv(lastSeen, lastSeenAllow.toList(), photo, stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
                     } else {
                         onUpdatePrivacy(lastSeen, photo, stories)
                     }
@@ -1029,6 +1198,16 @@ fun SettingsScreen(
             confirmButton = { TextButton(onClick = { showUpdates = false }) { Text(strings.close) } }
         )
     }
+
+    if (showUpcomingReminders) {
+        UpcomingRemindersDialog(
+            reminders = allReminders,
+            onDismiss = { showUpcomingReminders = false },
+            onDelete = { id ->
+                onCancelReminder?.invoke(id)
+            }
+        )
+    }
 }
 
 @Composable
@@ -1093,11 +1272,12 @@ private fun GroupedSettingsRow(
     iconTint: Color,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val rysal = LocalRysalColors.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),

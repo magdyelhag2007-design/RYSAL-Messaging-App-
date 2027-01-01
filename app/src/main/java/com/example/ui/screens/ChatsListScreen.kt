@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
@@ -91,6 +94,7 @@ import com.example.ui.components.OriginalOwnerLabel
 import com.example.ui.components.OwnerBadgeChip
 import com.example.ui.components.RysalGoldButton
 import com.example.ui.components.RysalSearchBar
+import com.example.ui.components.UnreadBadgePill
 import com.example.ui.components.VerifiedBlueTick
 import com.example.ui.components.formatChatTimestamp
 import com.example.ui.theme.LocalRysalColors
@@ -117,7 +121,8 @@ fun ChatsListScreen(
     pendingRequestsCount: Int = 0,
     newStoriesCount: Int = 0,
     missedCallsCount: Int = 0,
-    chatMutedUntilMs: Map<String, Long> = emptyMap()
+    chatMutedUntilMs: Map<String, Long> = emptyMap(),
+    onOpenStarred: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
@@ -135,7 +140,7 @@ fun ChatsListScreen(
         conversations.count { it.conversationType == ConversationType.GROUP && me.uid !in it.archivedBy }
     }
 
-    val displayed = remember(conversations, activeFilter, searchQuery, me.uid) {
+    val displayed = remember(conversations, activeFilter, searchQuery, me.uid, peerDir) {
         val byFilter = conversations.filter { conv ->
             val archived = me.uid in conv.archivedBy
             when (activeFilter) {
@@ -148,8 +153,9 @@ fun ChatsListScreen(
         val q = searchQuery.trim()
         if (q.isEmpty()) byFilter
         else byFilter.filter { conv ->
-            conv.displayTitle(me.uid).contains(q, ignoreCase = true) ||
-                conv.peerUsername(me.uid).contains(q, ignoreCase = true) ||
+            val peerUid = conv.memberUids.firstOrNull { it != me.uid }
+            peerDir.conversationTitle(conv, me.uid).contains(q, ignoreCase = true) ||
+                peerDir.usernameFor(peerUid, conv.peerUsername(me.uid)).contains(q, ignoreCase = true) ||
                 conv.lastMessageText.contains(q, ignoreCase = true)
         }
     }
@@ -160,10 +166,10 @@ fun ChatsListScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Iconic WhatsApp Teal-Green Top AppBar (#008069 light / #1F2C34 dark)
-            val appBarColor = if (rysal.isDark) Color(0xFF1F2C34) else Color(0xFF008069)
-            val appBarContent = Color.White
-            Surface(color = appBarColor, shadowElevation = 3.dp) {
+            // Calm RYSAL Sage Top AppBar
+            val appBarColor = rysal.headerBarBg
+            val appBarContent = rysal.headerBarFg
+            Surface(color = appBarColor, shadowElevation = 2.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -187,6 +193,18 @@ fun ChatsListScreen(
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onOpenStarred != null) {
+                                IconButton(
+                                    onClick = onOpenStarred,
+                                    modifier = Modifier.testTag("open_starred_messages_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.StarOutline,
+                                        contentDescription = strings.starredMessages,
+                                        tint = appBarContent
+                                    )
+                                }
+                            }
                             if (onQuickToggleTheme != null) {
                                 IconButton(
                                     onClick = onQuickToggleTheme,
@@ -449,7 +467,8 @@ fun ChatsListScreen(
                         val muted = me.uid in conv.mutedBy || muteUntil == Long.MAX_VALUE || muteUntil > System.currentTimeMillis()
                         val archived = me.uid in conv.archivedBy
                         val draftText = drafts[conv.id].orEmpty()
-                        val isTyping = conv.typingUid?.isNotBlank() == true && conv.typingUid != me.uid
+                        val unreadCount = conv.unreadCountFor(me.uid)
+                        val isTyping = conv.isPeerTypingActive(me.uid)
                         var menuOpen by remember { mutableStateOf(false) }
 
                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -477,14 +496,17 @@ fun ChatsListScreen(
                                             conv.memberUids.firstOrNull { it != me.uid }
                                         } else null
                                     }
-                                    val peerUsername = remember(conv.participantUsernames, me.uid) {
-                                        if (conv.conversationType == ConversationType.DIRECT) conv.peerUsername(me.uid) else ""
+                                    val peerUsername = remember(conv.participantUsernames, peerDir.usernameByUid, me.uid, peerUid) {
+                                        if (conv.conversationType == ConversationType.DIRECT) {
+                                            peerDir.usernameFor(peerUid, conv.peerUsername(me.uid))
+                                        } else ""
                                     }
                                     val isPeerOwner = peerUid != null && peerDir.isOriginalOwner(peerUid, peerUsername)
                                     val isPeerVer = peerUid != null && peerDir.isVerified(peerUid, peerUsername)
                                     val isPeerOnline = peerUid != null && (peerPresence[peerUid]?.isActivelyOnline() == true)
+                                    val convDisplayTitle = peerDir.conversationTitle(conv, me.uid)
                                     LuxuryAvatar(
-                                        name = conv.displayTitle(me.uid),
+                                        name = convDisplayTitle,
                                         size = 54.dp,
                                         online = isPeerOnline,
                                         isOwnerBadge = isPeerOwner,
@@ -511,7 +533,7 @@ fun ChatsListScreen(
                                                     )
                                                 }
                                                 Text(
-                                                    text = conv.displayTitle(me.uid),
+                                                    text = convDisplayTitle,
                                                     style = MaterialTheme.typography.titleMedium.copy(
                                                         fontWeight = FontWeight.SemiBold,
                                                         fontSize = 16.sp
@@ -530,8 +552,14 @@ fun ChatsListScreen(
                                             }
                                             Text(
                                                 text = formatChatTimestamp(conv.lastMessageAt?.toDate(), strings.isArabic),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isTyping || pinned) rysal.accentStrong else rysal.bubbleMeta
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (unreadCount > 0L) FontWeight.Bold else FontWeight.Normal
+                                                ),
+                                                color = when {
+                                                    unreadCount > 0L -> if (rysal.isDark) Color(0xFF25D366) else Color(0xFF00A884)
+                                                    isTyping || pinned -> rysal.accentStrong
+                                                    else -> rysal.bubbleMeta
+                                                }
                                             )
                                         }
                                         Spacer(Modifier.height(4.dp))
@@ -599,6 +627,13 @@ fun ChatsListScreen(
                                                     contentDescription = null,
                                                     tint = rysal.accent,
                                                     modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            if (unreadCount > 0L) {
+                                                Spacer(Modifier.width(8.dp))
+                                                UnreadBadgePill(
+                                                    count = unreadCount,
+                                                    modifier = Modifier.testTag("unread_badge_${conv.id}")
                                                 )
                                             }
                                         }
@@ -713,36 +748,46 @@ fun ChatsListScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        friends.take(15).forEach { friend ->
-                            val isSel = selected.any { it.friendUid == friend.friendUid }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        if (isSel) selected.removeAll { it.friendUid == friend.friendUid }
-                                        else selected.add(friend)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            friends.forEach { friend ->
+                                val isSel = selected.any { it.friendUid == friend.friendUid }
+                                val freshName = peerDir.displayNameFor(friend.friendUid, friend.friendDisplayName)
+                                val freshUser = peerDir.usernameFor(friend.friendUid, friend.friendUsername)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (isSel) selected.removeAll { it.friendUid == friend.friendUid }
+                                            else if (selected.none { it.friendUid == friend.friendUid }) selected.add(friend)
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isSel,
+                                        onCheckedChange = { checked ->
+                                            if (checked && selected.none { it.friendUid == friend.friendUid }) selected.add(friend)
+                                            else if (!checked) selected.removeAll { it.friendUid == friend.friendUid }
+                                        },
+                                        colors = CheckboxDefaults.colors(checkedColor = rysal.accent, checkmarkColor = Color.White)
+                                    )
+                                    LuxuryAvatar(
+                                        name = freshName,
+                                        size = 34.dp,
+                                        isOwnerBadge = peerDir.isOriginalOwner(friend.friendUid, freshUser),
+                                        avatarBase64 = peerDir.avatarFor(friend.friendUid, freshUser)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(freshName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text("@$freshUser", style = MaterialTheme.typography.labelSmall, color = rysal.bubbleMeta)
                                     }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = isSel,
-                                    onCheckedChange = { checked ->
-                                        if (checked) selected.add(friend) else selected.removeAll { it.friendUid == friend.friendUid }
-                                    },
-                                    colors = CheckboxDefaults.colors(checkedColor = rysal.accent, checkmarkColor = Color.White)
-                                )
-                                LuxuryAvatar(
-                                    name = friend.friendDisplayName,
-                                    size = 34.dp,
-                                    isOwnerBadge = peerDir.isOriginalOwner(friend.friendUid, friend.friendUsername),
-                                    avatarBase64 = peerDir.avatarFor(friend.friendUid, friend.friendUsername)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(friend.friendDisplayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text("@${friend.friendUsername}", style = MaterialTheme.typography.labelSmall, color = rysal.bubbleMeta)
                                 }
                             }
                         }

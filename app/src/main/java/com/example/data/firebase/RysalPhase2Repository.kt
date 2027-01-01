@@ -59,28 +59,41 @@ class RysalPhase2Repository(
     ): Result<String?> = try {
         val uid = requireUid()
         val cleanEmoji = emoji.trim().take(12)
-        val currentEmoji = msg.reactions[uid]
-        val nextReactions = msg.reactions.toMutableMap()
-        val nextNames = msg.reactionNames.toMutableMap()
-        val applied: String?
-        if (currentEmoji == cleanEmoji || cleanEmoji.isEmpty()) {
-            nextReactions.remove(uid)
-            nextNames.remove(uid)
-            applied = null
-        } else {
-            nextReactions[uid] = cleanEmoji
-            nextNames[uid] = myDisplayName.trim().take(60).ifBlank { "RYSAL" }
-            applied = cleanEmoji
-        }
-        db.collection("conversations").document(conversationId)
+        val safeName = myDisplayName.trim().take(60).ifBlank { "RYSAL" }
+        val ref = db.collection("conversations").document(conversationId)
             .collection("messages").document(msg.id)
-            .update(
+        var applied: String? = null
+        db.runTransaction { tx ->
+            applied = null
+            val snap = tx.get(ref)
+            if (!snap.exists()) throw IllegalStateException("الرسالة لم تعد موجودة")
+            @Suppress("UNCHECKED_CAST")
+            val nextReactions = (snap.get("reactions") as? Map<String, Any?>)
+                ?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+                ?.toMap()?.toMutableMap() ?: mutableMapOf()
+            @Suppress("UNCHECKED_CAST")
+            val nextNames = (snap.get("reactionNames") as? Map<String, Any?>)
+                ?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+                ?.toMap()?.toMutableMap() ?: mutableMapOf()
+            val currentEmoji = nextReactions[uid]
+            if (currentEmoji == cleanEmoji || cleanEmoji.isEmpty()) {
+                nextReactions.remove(uid)
+                nextNames.remove(uid)
+                applied = null
+            } else {
+                nextReactions[uid] = cleanEmoji
+                nextNames[uid] = safeName
+                applied = cleanEmoji
+            }
+            tx.update(
+                ref,
                 mapOf(
                     "reactions" to nextReactions,
                     "reactionNames" to nextNames,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+        }.await()
         Result.success(applied)
     } catch (e: CancellationException) {
         throw e
@@ -117,17 +130,25 @@ class RysalPhase2Repository(
     ): Result<Unit> = try {
         val clean = newText.trim().take(4000)
         require(clean.isNotBlank()) { "لا يمكن ترك الرسالة فارغة" }
-        val updatedHistory = (msg.editHistory + msg.text.take(400)).takeLast(20)
-        db.collection("conversations").document(conversationId)
+        val ref = db.collection("conversations").document(conversationId)
             .collection("messages").document(msg.id)
-            .update(
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) throw IllegalStateException("الرسالة لم تعد موجودة")
+            val currentText = snap.getString("text").orEmpty()
+            val existingHistory = (snap.get("editHistory") as? List<*>)
+                ?.mapNotNull { it as? String }.orEmpty()
+            val updatedHistory = (existingHistory + currentText.take(400)).takeLast(20)
+            tx.update(
+                ref,
                 mapOf(
                     "text" to clean,
                     "edited" to true,
                     "editHistory" to updatedHistory,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -382,28 +403,45 @@ class RysalPhase2Repository(
         optionIndex: Int
     ): Result<Unit> = try {
         val uid = requireUid()
-        if (poll.closed) return Result.failure(IllegalStateException("هذا الاستطلاع مغلق"))
-        val curSelections = poll.votesByUid[uid].orEmpty().map { it.toInt() }.toMutableSet()
-        if (poll.allowMultiple) {
-            if (!curSelections.add(optionIndex)) curSelections.remove(optionIndex)
-        } else {
-            if (optionIndex in curSelections) curSelections.clear()
-            else {
-                curSelections.clear()
-                curSelections.add(optionIndex)
+        val ref = db.collection("conversations").document(convId).collection("polls").document(poll.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) throw IllegalStateException("الاستطلاع غير موجود")
+            if (snap.getBoolean("closed") == true) throw IllegalStateException("هذا الاستطلاع مغلق")
+            val allowMultiple = snap.getBoolean("allowMultiple") ?: poll.allowMultiple
+            val optionsCount = (snap.get("options") as? List<*>)?.size ?: poll.options.size
+            if (optionIndex !in 0 until optionsCount) {
+                throw IllegalArgumentException("خيار التصويت غير صالح")
             }
-        }
-        val nextVotes = poll.votesByUid.toMutableMap()
-        val nextNames = poll.voterNames.toMutableMap()
-        if (curSelections.isEmpty()) {
-            nextVotes.remove(uid)
-            nextNames.remove(uid)
-        } else {
-            nextVotes[uid] = curSelections.sorted().map { it.toLong() }
-            nextNames[uid] = myName.take(60)
-        }
-        db.collection("conversations").document(convId).collection("polls").document(poll.id)
-            .update(mapOf("votesByUid" to nextVotes, "voterNames" to nextNames)).await()
+            @Suppress("UNCHECKED_CAST")
+            val rawVotes = (snap.get("votesByUid") as? Map<String, Any?>).orEmpty()
+            val nextVotes = rawVotes.mapValues { (_, v) ->
+                (v as? List<*>)?.mapNotNull { (it as? Number)?.toLong() }.orEmpty()
+            }.toMutableMap()
+            @Suppress("UNCHECKED_CAST")
+            val nextNames = (snap.get("voterNames") as? Map<String, Any?>)
+                ?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+                ?.toMap()?.toMutableMap() ?: mutableMapOf()
+
+            val curSelections = nextVotes[uid].orEmpty().map { it.toInt() }.toMutableSet()
+            if (allowMultiple) {
+                if (!curSelections.add(optionIndex)) curSelections.remove(optionIndex)
+            } else {
+                if (optionIndex in curSelections) curSelections.clear()
+                else {
+                    curSelections.clear()
+                    curSelections.add(optionIndex)
+                }
+            }
+            if (curSelections.isEmpty()) {
+                nextVotes.remove(uid)
+                nextNames.remove(uid)
+            } else {
+                nextVotes[uid] = curSelections.sorted().map { it.toLong() }
+                nextNames[uid] = myName.trim().take(60).ifBlank { "RYSAL" }
+            }
+            tx.update(ref, mapOf("votesByUid" to nextVotes, "voterNames" to nextNames))
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -477,12 +515,33 @@ class RysalPhase2Repository(
     }
 
     suspend fun setGroupMemberAdmin(conv: Conversation, actorName: String, targetUid: String, makeAdmin: Boolean): Result<Unit> = try {
-        val nextAdmins = if (makeAdmin) (conv.adminUids + targetUid).distinct() else conv.adminUids.filter { it != targetUid || it == conv.ownerUid }.ifEmpty { listOf(conv.ownerUid) }
-        db.collection("conversations").document(conv.id).update(
-            mapOf("adminUids" to nextAdmins, "updatedAt" to FieldValue.serverTimestamp())
-        ).await()
-        val label = conv.participantNames[targetUid] ?: targetUid
-        logGroupAdminAction(conv, actorName, if (makeAdmin) "ADMIN_PROMOTE" else "ADMIN_DEMOTE", label)
+        val ref = db.collection("conversations").document(conv.id)
+        var updatedConv = conv
+        var targetLabel = conv.participantNames[targetUid] ?: targetUid
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) throw IllegalStateException("المجموعة غير موجودة")
+            val ownerUid = snap.getString("ownerUid").orEmpty().ifBlank { conv.ownerUid }
+            val members = (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val admins = (snap.get("adminUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            if (makeAdmin && targetUid !in members) {
+                throw IllegalStateException("المستخدم ليس عضوًا في المجموعة")
+            }
+            if (!makeAdmin && targetUid == ownerUid) {
+                throw IllegalStateException("لا يمكن إزالة إشراف مؤسس المجموعة")
+            }
+            val nextAdmins = if (makeAdmin) {
+                (admins + targetUid).distinct().take(20)
+            } else {
+                admins.filter { it != targetUid || it == ownerUid }.ifEmpty { listOf(ownerUid) }
+            }
+            @Suppress("UNCHECKED_CAST")
+            val names = snap.get("participantNames") as? Map<String, Any?> ?: emptyMap()
+            targetLabel = (names[targetUid] as? String)?.takeIf { it.isNotBlank() } ?: targetLabel
+            tx.update(ref, mapOf("adminUids" to nextAdmins, "updatedAt" to FieldValue.serverTimestamp()))
+            updatedConv = conv.copy(adminUids = nextAdmins, memberUids = members, ownerUid = ownerUid)
+        }.await()
+        logGroupAdminAction(updatedConv, actorName, if (makeAdmin) "ADMIN_PROMOTE" else "ADMIN_DEMOTE", targetLabel)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -492,14 +551,26 @@ class RysalPhase2Repository(
     }
 
     suspend fun kickGroupMember(conv: Conversation, actorName: String, targetUid: String): Result<Unit> = try {
-        if (targetUid == conv.ownerUid) return Result.failure(IllegalStateException("لا يمكن إخراج مؤسس المجموعة"))
-        val nextMembers = conv.memberUids.filter { it != targetUid }
-        val nextAdmins = conv.adminUids.filter { it != targetUid }
-        db.collection("conversations").document(conv.id).update(
-            mapOf("memberUids" to nextMembers, "adminUids" to nextAdmins, "updatedAt" to FieldValue.serverTimestamp())
-        ).await()
-        val label = conv.participantNames[targetUid] ?: targetUid
-        logGroupAdminAction(conv, actorName, "MEMBER_REMOVE", "إخراج العضو: $label")
+        val ref = db.collection("conversations").document(conv.id)
+        var updatedConv = conv
+        var targetLabel = conv.participantNames[targetUid] ?: targetUid
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) throw IllegalStateException("المجموعة غير موجودة")
+            val ownerUid = snap.getString("ownerUid").orEmpty().ifBlank { conv.ownerUid }
+            if (targetUid == ownerUid) throw IllegalStateException("لا يمكن إخراج مؤسس المجموعة")
+            val members = (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val admins = (snap.get("adminUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            val nextMembers = members.filter { it != targetUid }
+            if (nextMembers.isEmpty()) throw IllegalStateException("لا يمكن ترك المجموعة بدون أعضاء")
+            val nextAdmins = admins.filter { it != targetUid }.ifEmpty { listOf(nextMembers.first()) }
+            @Suppress("UNCHECKED_CAST")
+            val names = snap.get("participantNames") as? Map<String, Any?> ?: emptyMap()
+            targetLabel = (names[targetUid] as? String)?.takeIf { it.isNotBlank() } ?: targetLabel
+            tx.update(ref, mapOf("memberUids" to nextMembers, "adminUids" to nextAdmins, "updatedAt" to FieldValue.serverTimestamp()))
+            updatedConv = conv.copy(memberUids = nextMembers, adminUids = nextAdmins, ownerUid = ownerUid)
+        }.await()
+        logGroupAdminAction(updatedConv, actorName, "MEMBER_REMOVE", "إخراج العضو: $targetLabel")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -599,24 +670,40 @@ class RysalPhase2Repository(
             }
 
     suspend fun approveJoinRequest(conv: Conversation, req: GroupJoinRequest, actorName: String): Result<Unit> = try {
-        val nextMembers = (conv.memberUids + req.requesterUid).distinct().take(50)
-        val nextNames = conv.participantNames + (req.requesterUid to req.requesterName)
-        val nextUsers = conv.participantUsernames + (req.requesterUid to req.requesterUsername)
-        val batch = db.batch()
-        batch.update(
-            db.collection("conversations").document(conv.id),
-            mapOf(
-                "memberUids" to nextMembers,
-                "participantNames" to nextNames,
-                "participantUsernames" to nextUsers,
-                "updatedAt" to FieldValue.serverTimestamp()
+        val convRef = db.collection("conversations").document(conv.id)
+        val reqRef = convRef.collection("join_requests").document(req.id)
+        db.runTransaction { tx ->
+            val convSnap = tx.get(convRef)
+            val reqSnap = tx.get(reqRef)
+            if (!convSnap.exists()) throw IllegalStateException("المجموعة غير موجودة")
+            if (!reqSnap.exists()) throw IllegalStateException("طلب الانضمام لم يعد موجودًا")
+            if (reqSnap.getString("status") != "PENDING") {
+                throw IllegalStateException("تمت معالجة هذا الطلب مسبقًا")
+            }
+            val members = (convSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }?.distinct().orEmpty()
+            if (req.requesterUid !in members && members.size >= 50) {
+                throw IllegalStateException("وصلت المجموعة للحد الأقصى للأعضاء (50)")
+            }
+            val nextMembers = (members + req.requesterUid).distinct().take(50)
+            @Suppress("UNCHECKED_CAST")
+            val nextNames = ((convSnap.get("participantNames") as? Map<String, Any?>)
+                ?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+                ?.toMap().orEmpty()) + (req.requesterUid to req.requesterName)
+            @Suppress("UNCHECKED_CAST")
+            val nextUsers = ((convSnap.get("participantUsernames") as? Map<String, Any?>)
+                ?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+                ?.toMap().orEmpty()) + (req.requesterUid to req.requesterUsername)
+            tx.update(
+                convRef,
+                mapOf(
+                    "memberUids" to nextMembers,
+                    "participantNames" to nextNames,
+                    "participantUsernames" to nextUsers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        )
-        batch.update(
-            db.collection("conversations").document(conv.id).collection("join_requests").document(req.id),
-            mapOf("status" to "APPROVED")
-        )
-        batch.commit().await()
+            tx.update(reqRef, mapOf("status" to "APPROVED"))
+        }.await()
         logGroupAdminAction(conv, actorName, "JOIN_APPROVE", "قبول انضمام: @${req.requesterUsername}")
         Result.success(Unit)
     } catch (e: CancellationException) {

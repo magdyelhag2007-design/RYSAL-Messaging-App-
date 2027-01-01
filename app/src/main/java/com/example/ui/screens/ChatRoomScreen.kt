@@ -58,6 +58,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -85,10 +87,13 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -121,6 +126,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -130,15 +136,26 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.LocalAppStrings
 import com.example.data.firebase.PeerDirectoryState
 import com.example.data.local.AppPreferences
+import com.example.data.media.FileOpenOutcome
+import com.example.data.media.MediaDeviceHelper
 import com.example.data.media.MediaHelper
+import com.example.data.media.MediaValidation
+import com.example.data.media.PickedFileInfo
+import com.example.data.media.PreparedImage
 import com.example.data.media.RecordedVoiceNote
+import com.example.data.media.VideoMetadata
 import com.example.data.media.VoiceNoteManager
+import com.example.data.media.VoiceStopError
+import com.example.data.media.VoiceStopResult
 import com.example.data.model.CallScheduleStatus
 import com.example.data.model.CallType
 import com.example.data.model.ChatMessage
@@ -154,10 +171,33 @@ import com.example.ui.components.CreatePollDialog
 import com.example.ui.components.CreateTopicDialog
 import com.example.ui.components.DisappearingTimerDialog
 import com.example.ui.components.EditHistoryDialog
+import com.example.ui.components.FilePreviewSendDialog
 import com.example.ui.components.FullEmojiPickerDialog
+import com.example.RysalApplication
+import com.example.data.model.ChatCustomization
+import com.example.data.model.ChatFeedbackHelper
+import com.example.data.model.ChatLastReadMarker
+import com.example.data.model.ChatSearchFilter
+import com.example.data.model.LastReadDividerHelper
+import com.example.data.model.filterMessagesAdvanced
+import com.example.ui.components.ChatCustomizationDialog
+import com.example.ui.components.MessageOfTheDayBanner
+import com.example.ui.components.MessageOfTheDayEditorDialog
+import com.example.ui.components.MessageReminderEditorDialog
+import com.example.ui.components.RysalAdvancedSearchBar
+import com.example.ui.components.UnreadDividerPill
+import com.example.ui.components.UpcomingRemindersDialog
 import com.example.ui.components.GroupAnnouncementBanner
 import com.example.ui.components.GroupAnnouncementEditorDialog
 import com.example.ui.components.GroupManagementDialog
+import com.example.ui.components.ImagePreviewSendDialog
+import com.example.ui.components.VideoPlayerDialog
+import com.example.ui.components.VideoPreviewSendDialog
+import com.example.ui.components.ZoomableImageViewerDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 import com.example.ui.components.GroupPollCard
 import com.example.ui.components.GroupTopicsBar
 import com.example.ui.components.LuxuryAvatar
@@ -194,7 +234,8 @@ fun ChatRoomScreen(
     peerDir: PeerDirectoryState = PeerDirectoryState(),
     prefs: AppPreferences = AppPreferences(),
     onSetChatMuteUntil: ((Long?) -> Unit)? = null,
-    onSetChatToneUri: ((String?) -> Unit)? = null
+    onSetChatToneUri: ((String?) -> Unit)? = null,
+    initialScrollToMessageId: String? = null
 ) {
     var selectedMessageIds by remember { mutableStateOf(setOf<String>()) }
     val selectionMode = selectedMessageIds.isNotEmpty()
@@ -205,14 +246,41 @@ fun ChatRoomScreen(
     val strings = LocalAppStrings.current
     val rysal = LocalRysalColors.current
     val context = LocalContext.current
+    val localView = LocalView.current
     val voiceManager = remember(context) { VoiceNoteManager(context) }
     val playingId by voiceManager.playingMessageId.collectAsStateWithLifecycle()
     val speed by voiceManager.playbackSpeed.collectAsStateWithLifecycle()
+    val playbackPositionMs by voiceManager.playbackPositionMs.collectAsStateWithLifecycle()
+    val playbackDurationMs by voiceManager.playbackDurationMs.collectAsStateWithLifecycle()
+    val playbackError by voiceManager.playbackError.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(Unit) {
+    LaunchedEffect(playingId) {
+        while (playingId != null) {
+            voiceManager.updatePlaybackProgress()
+            delay(200L)
+        }
+    }
+
+    LaunchedEffect(playbackError) {
+        when (playbackError) {
+            "empty", "corrupt" -> vm.notify(if (strings.isArabic) "تعذّر تشغيل الملف الصوتي أو أنه تالف." else "Audio file is corrupt or unreadable.")
+            "missing" -> vm.notify(if (strings.isArabic) "بيانات الصوت غير متاحة على هذا الجهاز (تتطلب Firebase Storage)." else "Audio data unavailable on this device (requires Firebase Storage).")
+        }
+        if (playbackError != null) voiceManager.clearPlaybackError()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                voiceManager.stopPlayback()
+                voiceManager.cancelRecording()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            voiceManager.stopPlayback()
-            voiceManager.cancelRecording()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            voiceManager.releaseAll()
             vm.setTyping(conversation.id, false)
         }
     }
@@ -252,39 +320,76 @@ fun ChatRoomScreen(
     val visibleMessages = remember(messages, me.uid) {
         messages.filter { me.uid !in it.deletedForUids }
     }
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var searchFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Media, 2=Files, 3=Links
-    val filteredMessages = remember(visibleMessages, searchQuery, searchFilter, selectedTopicId) {
-        val topicFiltered = if (selectedTopicId == null) visibleMessages else visibleMessages.filter { it.topicId == selectedTopicId }
-        val kindFiltered = when (searchFilter) {
-            1 -> topicFiltered.filter { it.messageType == MessageType.IMAGE || it.messageType == MessageType.VIDEO }
-            2 -> topicFiltered.filter { it.messageType == MessageType.FILE }
-            3 -> topicFiltered.filter { SecurityGuard.extractUrls(it.text).isNotEmpty() }
-            else -> topicFiltered
-        }
-        if (searchQuery.isBlank()) kindFiltered
-        else kindFiltered.filter {
-            it.text.contains(searchQuery, ignoreCase = true) ||
-                it.attachmentName?.contains(searchQuery, ignoreCase = true) == true
+
+    val app = context.applicationContext as? RysalApplication
+    val allChatPrefs by vm.chatPrefs.collectAsStateWithLifecycle()
+    val userChatPref = allChatPrefs[conversation.id]
+    val chatCustomization = remember(userChatPref, prefs.chatCustomizations, conversation.id) {
+        userChatPref?.customization ?: ChatCustomization.decode(prefs.chatCustomizations[conversation.id])
+    }
+    val chatWallpaperPreset = chatCustomization.wallpaper
+    val chatBubblePreset = chatCustomization.bubble
+
+    val userMarker = remember(userChatPref, prefs.lastReadMarkers, conversation.id) {
+        userChatPref?.lastReadMarker ?: ChatLastReadMarker.decode(prefs.lastReadMarkers[conversation.id])
+    }
+    val dividerTargetId = remember(visibleMessages, userMarker, me.uid) {
+        LastReadDividerHelper.firstUnreadMessageId(visibleMessages, userMarker, me.uid)
+    }
+
+    LaunchedEffect(visibleMessages.size) {
+        val lastIncoming = visibleMessages.lastOrNull { it.senderUid != me.uid && !it.deletedForAll }
+        if (lastIncoming != null) {
+            val marker = ChatLastReadMarker(
+                messageId = lastIncoming.id,
+                lastReadAtMs = lastIncoming.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            )
+            vm.saveLastReadMarker(conversation.id, marker)
+            coroutineScope.launch { app?.preferencesManager?.setLastReadMarkerRaw(conversation.id, marker.encode()) }
         }
     }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var advSearchFilter by remember { mutableStateOf(ChatSearchFilter()) }
+    val filteredMessages = remember(visibleMessages, advSearchFilter, selectedTopicId) {
+        val topicFiltered = if (selectedTopicId == null) visibleMessages else visibleMessages.filter { it.topicId == selectedTopicId }
+        filterMessagesAdvanced(topicFiltered, advSearchFilter, me.uid)
+    }
+
+    var showCustomizationDialog by remember { mutableStateOf(false) }
+    var showMotdDialog by remember { mutableStateOf(false) }
+    var reminderTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var showUpcomingRemindersDialog by remember { mutableStateOf(false) }
+    val canEditMotd = !isGroup || isGroupAdmin
 
     val pinnedMessages = remember(visibleMessages) { visibleMessages.filter { it.pinned && !it.deletedForAll } }
     val pinnedMessage = pinnedMessages.lastOrNull()
     val listState = rememberLazyListState()
 
     var input by remember(conversation.id) { mutableStateOf("") }
+    var pendingScrollToId by remember(conversation.id, initialScrollToMessageId) {
+        mutableStateOf(initialScrollToMessageId)
+    }
     LaunchedEffect(conversation.id) {
+        vm.resetUnreadCount(conversation.id)
         val draft = p2?.loadDraft(conversation.id).orEmpty()
         if (draft.isNotBlank() && input.isBlank()) {
             input = draft
         }
     }
 
-    LaunchedEffect(visibleMessages.size) {
+    LaunchedEffect(visibleMessages.size, pendingScrollToId) {
         vm.markDeliveredAndRead(conversation.id, visibleMessages)
-        if (visibleMessages.isNotEmpty() && searchQuery.isBlank() && searchFilter == 0) {
+        val targetId = pendingScrollToId
+        if (!targetId.isNullOrBlank()) {
+            val idx = filteredMessages.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx)
+                pendingScrollToId = null
+                return@LaunchedEffect
+            }
+        }
+        if (pendingScrollToId == null && visibleMessages.isNotEmpty() && !advSearchFilter.isActive) {
             listState.animateScrollToItem((filteredMessages.size + pendingQueue.size - 1).coerceAtLeast(0))
         }
     }
@@ -367,21 +472,43 @@ fun ChatRoomScreen(
         }
     }
 
-    // Voice note recording state
+    // Voice note recording & Phase 3 media preview state
     var recording by remember { mutableStateOf(false) }
     var recordSec by remember { mutableIntStateOf(0) }
+    var liveAmp by remember { mutableIntStateOf(20) }
     var previewVoice by remember { mutableStateOf<RecordedVoiceNote?>(null) }
+    var previewImage by remember { mutableStateOf<PreparedImage?>(null) }
+    var previewVideo by remember { mutableStateOf<Triple<Uri, PickedFileInfo, VideoMetadata>?>(null) }
+    var previewFile by remember { mutableStateOf<Pair<Uri, PickedFileInfo>?>(null) }
+    var playingVideo by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var processingMedia by remember { mutableStateOf(false) }
 
     LaunchedEffect(recording) {
         if (recording) {
             recordSec = 0
             while (recording) {
-                voiceManager.sampleAmplitude()
+                liveAmp = voiceManager.sampleAmplitude()
                 delay(1000L)
                 recordSec++
-                if (recordSec >= 120) {
+                if (recordSec >= MediaValidation.MAX_VOICE_DURATION_SEC.toInt()) {
                     recording = false
-                    previewVoice = voiceManager.stopRecording()
+                    when (val res = voiceManager.stopRecordingDetailed()) {
+                        is VoiceStopResult.Success -> {
+                            previewVoice = res.note
+                            if (res.note.exceedsInlineLimit) {
+                                vm.notify(
+                                    if (strings.isArabic)
+                                        "التسجيل طويل ويتجاوز حد Firestore المباشر. لإرسال تسجيلات كبيرة يجب تفعيل Firebase Storage."
+                                    else
+                                        "Recording exceeds inline Firestore limit. Firebase Storage is required for large audio."
+                                )
+                            }
+                        }
+                        is VoiceStopResult.Failure -> vm.notify(
+                            if (strings.isArabic) "تعذّر حفظ التسجيل الصوتي." else "Failed to save voice recording."
+                        )
+                    }
                 }
             }
         }
@@ -390,30 +517,94 @@ fun ChatRoomScreen(
     val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             if (voiceManager.startRecording()) recording = true
-            else vm.notify("تعذر بدء الميكروفون")
+            else vm.notify(if (strings.isArabic) "تعذر بدء الميكروفون" else "Could not start microphone")
         } else {
-            vm.notify("يرجى السماح بصلاحية الميكروفون لتسجيل الرسائل الصوتية")
+            vm.notify(if (strings.isArabic) "يرجى السماح بصلاحية الميكروفون لتسجيل الرسائل الصوتية" else "Microphone permission is required for voice notes")
         }
+    }
+
+    val prepareImageFromUri: (Uri, String) -> Unit = { uri, fallbackName ->
+        coroutineScope.launch {
+            processingMedia = true
+            val useDataSaver = prefs.compressImagesForDataSaver || prefs.lowDataMode
+            val prepared = withContext(Dispatchers.IO) {
+                MediaDeviceHelper.prepareImageForInlineSend(
+                    context = context,
+                    uri = uri,
+                    maxDim = if (useDataSaver) 480 else 1080,
+                    originalName = fallbackName
+                )
+            }
+            processingMedia = false
+            if (prepared != null) {
+                previewImage = prepared
+            } else {
+                vm.notify(
+                    if (strings.isArabic) "تعذّر تجهيز الصورة أو أنها كبيرة جدًا للإرسال المباشر. اختر صورة أصغر."
+                    else "Could not process photo or it is too large for inline send."
+                )
+            }
+        }
+    }
+
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null && file.exists() && file.length() > 0L) {
+            val uri = runCatching { MediaDeviceHelper.getFileProviderUri(context, file) }.getOrNull()
+            if (uri != null) {
+                prepareImageFromUri(uri, "camera_${System.currentTimeMillis()}.jpg")
+            } else {
+                vm.notify(if (strings.isArabic) "تعذّر قراءة الصورة الملتقطة" else "Unable to read captured photo")
+            }
+        } else {
+            runCatching { file?.delete() }
+        }
+    }
+
+    val launchCameraCapture: () -> Unit = {
+        runCatching {
+            val file = MediaDeviceHelper.createCameraCaptureFile(context)
+            val uri = MediaDeviceHelper.getFileProviderUri(context, file)
+            pendingCameraFile = file
+            cameraCaptureLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraFile = null
+            vm.notify(if (strings.isArabic) "تعذّر فتح الكاميرا على هذا الجهاز" else "Unable to launch camera on this device")
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCameraCapture()
+        else vm.notify(if (strings.isArabic) "يرجى السماح بصلاحية الكاميرا لالتقاط الصور" else "Camera permission is required to capture photos")
     }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val useDataSaver = prefs.compressImagesForDataSaver || prefs.lowDataMode
-            val b64 = MediaHelper.compressImageToBase64(context, uri, maxDim = if (useDataSaver) 480 else 1080)
-            if (b64 != null) {
-                vm.sendMessage(
-                    conv = conversation,
-                    me = me,
-                    text = "",
-                    type = MessageType.IMAGE,
-                    mediaInlineData = b64,
-                    attachmentName = if (useDataSaver) "image_saver.jpg" else "image_hd.jpg",
-                    attachmentMime = "image/jpeg",
-                    attachmentSizeBytes = b64.length.toLong(),
-                    topicId = selectedTopicId
+            prepareImageFromUri(uri, if (useDataSaver) "image_saver.jpg" else "image_hd.jpg")
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                processingMedia = true
+                val (info, meta) = withContext(Dispatchers.IO) {
+                    MediaHelper.readFileInfo(context, uri) to MediaDeviceHelper.readVideoMetadata(context, uri)
+                }
+                processingMedia = false
+                val validation = MediaValidation.validateVideo(
+                    fileName = info.name,
+                    mimeType = info.mimeType,
+                    sizeBytes = info.sizeBytes,
+                    durationMs = meta.durationMs
                 )
-            } else {
-                vm.notify("الصورة كبيرة جدًا للإرسال المباشر. اختر صورة أصغر.")
+                if (!validation.allowed) {
+                    vm.notify(validation.localizedError(strings.isArabic) ?: "Invalid video")
+                } else {
+                    previewVideo = Triple(uri, info, meta)
+                }
             }
         }
     }
@@ -421,25 +612,30 @@ fun ChatRoomScreen(
     val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val info = MediaHelper.readFileInfo(context, uri)
-            if (info.sizeBytes > MediaHelper.MAX_ATTACHMENT_SIZE_BYTES) {
-                vm.notify("حجم الملف يتجاوز الحد الأقصى المسموح (25 MB)")
-            } else {
-                val risk = SecurityGuard.analyzeFileName(info.name)
-                if (risk.isDangerous) {
-                    pendingRiskyFile = Triple(info.name, info.mimeType, info.sizeBytes)
-                } else {
-                    vm.sendMessage(
-                        conv = conversation,
-                        me = me,
-                        text = info.name,
-                        type = if (info.mimeType.startsWith("video/")) MessageType.VIDEO else MessageType.FILE,
-                        attachmentName = info.name,
-                        attachmentMime = info.mimeType,
-                        attachmentSizeBytes = info.sizeBytes,
-                        topicId = selectedTopicId
+            val validation = MediaValidation.validateAttachment(
+                fileName = info.name,
+                mimeType = info.mimeType,
+                sizeBytes = info.sizeBytes
+            )
+            if (!validation.allowed) {
+                if (validation.isDangerous) {
+                    securityWarning = Triple(
+                        if (strings.isArabic) "ملف محظور أمنيًا" else "Blocked unsafe file",
+                        validation.localizedError(strings.isArabic).orEmpty(),
+                        null
                     )
-                    vm.notify("تم إرسال بيانات الملف (${MediaHelper.formatFileSize(info.sizeBytes)}). رفع الملفات الكبيرة يتطلب Firebase Storage.")
+                } else {
+                    vm.notify(validation.localizedError(strings.isArabic) ?: "Invalid file")
                 }
+            } else if (info.mimeType.startsWith("video/")) {
+                coroutineScope.launch {
+                    processingMedia = true
+                    val meta = withContext(Dispatchers.IO) { MediaDeviceHelper.readVideoMetadata(context, uri) }
+                    processingMedia = false
+                    previewVideo = Triple(uri, info, meta)
+                }
+            } else {
+                previewFile = uri to info
             }
         }
     }
@@ -450,21 +646,22 @@ fun ChatRoomScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(chatWallpaperPreset.bgColor(rysal.isDark))
     ) {
-        // Subtle Bespoke Luxury Chat Wallpaper (Dark & Light aware)
+        // Subtle Bespoke Wallpaper pattern tinted with calm accent
         AsyncImage(
             model = wallpaperRes,
             contentDescription = null,
             placeholder = wallpaperPreview,
             error = wallpaperPreview,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Crop,
+            alpha = if (rysal.isDark) 0.18f else 0.28f
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(rysal.chatWallpaperScrim)
+                .background(chatWallpaperPreset.patternAccent(rysal.isDark).copy(alpha = 0.05f))
         )
 
         Column(
@@ -513,6 +710,31 @@ fun ChatRoomScreen(
                             }) {
                                 Icon(Icons.Rounded.PushPin, contentDescription = "Pin", tint = Color.White)
                             }
+                            IconButton(onClick = {
+                                reminderTargetMessage = single; selectedMessageIds = emptySet()
+                            }) {
+                                Icon(Icons.Rounded.Alarm, contentDescription = "Remind", tint = Color.White)
+                            }
+                        }
+                        if (selectedMsgs.isNotEmpty()) {
+                            val allStarred = selectedMsgs.all { it.isStarredBy(me.uid) }
+                            IconButton(
+                                onClick = {
+                                    selectedMsgs.forEach { m ->
+                                        if (allStarred || !m.isStarredBy(me.uid)) {
+                                            vm.toggleStarMessage(conversation.id, m)
+                                        }
+                                    }
+                                    selectedMessageIds = emptySet()
+                                },
+                                modifier = Modifier.testTag("multiselect_star_button")
+                            ) {
+                                Icon(
+                                    if (allStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = if (allStarred) strings.unstarMessage else strings.starMessage,
+                                    tint = Color.White
+                                )
+                            }
                         }
                         IconButton(onClick = {
                             val combined = selectedMsgs.mapNotNull { it.text.takeIf(String::isNotBlank) }.joinToString("\n")
@@ -546,12 +768,12 @@ fun ChatRoomScreen(
                     }
                 }
             } else {
-                val chatHeaderBg = if (rysal.isDark) Color(0xFF1F2C34) else Color(0xFF008069)
-                val chatHeaderFg = Color.White
-                val chatHeaderSub = if (rysal.isDark) Color(0xFF9FB2B9) else Color(0xFFE0F2EE)
+                val chatHeaderBg = rysal.headerBarBg
+                val chatHeaderFg = rysal.headerBarFg
+                val chatHeaderSub = rysal.headerBarSub
                 Surface(
                     color = chatHeaderBg,
-                    shadowElevation = 3.dp
+                    shadowElevation = 2.dp
                 ) {
                     Column {
                         Row(
@@ -580,14 +802,17 @@ fun ChatRoomScreen(
                                         conversation.memberUids.firstOrNull { it != me.uid }
                                     } else null
                                 }
-                                val headerPeerUname = remember(conversation.participantUsernames, me.uid) {
-                                    if (conversation.conversationType == ConversationType.DIRECT) conversation.peerUsername(me.uid) else ""
+                                val headerPeerUname = remember(conversation.participantUsernames, peerDir.usernameByUid, me.uid, headerPeerUid) {
+                                    if (conversation.conversationType == ConversationType.DIRECT) {
+                                        peerDir.usernameFor(headerPeerUid, conversation.peerUsername(me.uid))
+                                    } else ""
                                 }
+                                val headerTitle = peerDir.conversationTitle(conversation, me.uid)
                                 val headerPeerIsOwner = headerPeerUid != null && peerDir.isOriginalOwner(headerPeerUid, headerPeerUname)
                                 val headerPeerIsVer = headerPeerUid != null && peerDir.isVerified(headerPeerUid, headerPeerUname)
                                 val isPeerOnlineAvatar = peerPresence?.isActivelyOnline() == true
                                 LuxuryAvatar(
-                                    name = conversation.displayTitle(me.uid),
+                                    name = headerTitle,
                                     size = 42.dp,
                                     online = isPeerOnlineAvatar,
                                     isOwnerBadge = headerPeerIsOwner,
@@ -600,7 +825,7 @@ fun ChatRoomScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = conversation.displayTitle(me.uid),
+                                            text = headerTitle,
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 16.sp
@@ -620,7 +845,7 @@ fun ChatRoomScreen(
                                             )
                                         }
                                     }
-                                    val isPeerTyping = conversation.typingUid?.isNotBlank() == true && conversation.typingUid != me.uid
+                                    val isPeerTyping = conversation.isPeerTypingActive(me.uid)
                                     val livePresenceLabel = remember(peerPresence, strings.isArabic) {
                                         com.example.data.firebase.formatLastSeenLabel(peerPresence, strings.isArabic)
                                     }
@@ -631,7 +856,7 @@ fun ChatRoomScreen(
                                             conversation.conversationType == ConversationType.GROUP ->
                                                 if (strings.isArabic) "${conversation.memberUids.size} أعضاء" else "${conversation.memberUids.size} members"
                                             livePresenceLabel != null -> livePresenceLabel
-                                            else -> "@${conversation.peerUsername(me.uid)}"
+                                            else -> "@$headerPeerUname"
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontWeight = if (isPeerTyping || isPeerOnline) FontWeight.SemiBold else FontWeight.Normal
@@ -641,6 +866,12 @@ fun ChatRoomScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+                            IconButton(
+                                onClick = { searchOpen = !searchOpen },
+                                modifier = Modifier.testTag("chat_search_button")
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = chatHeaderFg)
                             }
                             IconButton(
                                 onClick = { launchPeerCall(CallType.VIDEO) },
@@ -666,9 +897,24 @@ fun ChatRoomScreen(
                             val isArchived = me.uid in conversation.archivedBy
                             DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                                 DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = rysal.accent) },
-                                    text = { Text(if (strings.isArabic) "بحث متقدم في المحادثة" else "Search chat") },
-                                    onClick = { showMoreMenu = false; searchOpen = !searchOpen }
+                                    leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = rysal.accent) },
+                                    text = { Text(strings.customizeChat) },
+                                    onClick = { showMoreMenu = false; showCustomizationDialog = true },
+                                    modifier = Modifier.testTag("menu_customize_chat")
+                                )
+                                if (canEditMotd) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.WbSunny, null, tint = rysal.accent) },
+                                        text = { Text(strings.motdTitle) },
+                                        onClick = { showMoreMenu = false; showMotdDialog = true },
+                                        modifier = Modifier.testTag("menu_motd")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Rounded.Alarm, null, tint = rysal.accent) },
+                                    text = { Text(strings.upcomingReminders) },
+                                    onClick = { showMoreMenu = false; showUpcomingRemindersDialog = true },
+                                    modifier = Modifier.testTag("menu_upcoming_reminders")
                                 )
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.PermMedia, null, tint = rysal.accent) },
@@ -747,40 +993,30 @@ fun ChatRoomScreen(
             }
             }
 
-            // Expandable Advanced Search Bar inside Chat
+            // Phase 4: Expandable Advanced Search Bar inside Chat
             AnimatedVisibility(
                 visible = searchOpen,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                Surface(color = rysal.headerBarBg) {
-                    Column {
-                        RysalSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            placeholder = if (strings.isArabic) "ابحث داخل المحادثة..." else "Search messages...",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val filters = if (strings.isArabic) listOf("الكل", "وسائط", "ملفات", "روابط") else listOf("All", "Media", "Files", "Links")
-                            items(filters.indices.toList()) { idx ->
-                                FilterChip(
-                                    selected = searchFilter == idx,
-                                    onClick = { searchFilter = idx },
-                                    label = { Text(filters[idx]) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = rysal.accent,
-                                        selectedLabelColor = Color.White
-                                    )
-                                )
-                            }
-                        }
+                RysalAdvancedSearchBar(
+                    filter = advSearchFilter,
+                    matchCount = filteredMessages.size,
+                    onFilterChange = { advSearchFilter = it },
+                    onClose = {
+                        searchOpen = false
+                        advSearchFilter = ChatSearchFilter()
                     }
-                }
+                )
             }
+
+            // Phase 4: Message of the Day (MOTD) Banner
+            MessageOfTheDayBanner(
+                text = conversation.motdText,
+                authorName = conversation.motdAuthorName,
+                canEdit = canEditMotd,
+                onEditClick = { showMotdDialog = true }
+            )
 
             // Group Announcement Banner
             if (isGroup && conversation.announcementText.isNotBlank()) {
@@ -977,6 +1213,10 @@ fun ChatRoomScreen(
                         ChatDateHeaderPill(currentDay)
                     }
 
+                    if (msg.id == dividerTargetId) {
+                        UnreadDividerPill()
+                    }
+
                     val isMine = msg.senderUid == me.uid
                     MessageBubbleItem(
                         msg = msg,
@@ -1008,7 +1248,10 @@ fun ChatRoomScreen(
                             }
                         },
                         myUid = me.uid,
-                        onReact = { emoji -> vm.toggleReaction(conversation.id, msg, me.displayName, emoji) },
+                        onReact = { emoji ->
+                            ChatFeedbackHelper.gentleReaction(localView, prefs.chatSoundsEnabled, prefs.reduceMotion)
+                            vm.toggleReaction(conversation.id, msg, me.displayName, emoji)
+                        },
                         onOpenReactionsDetail = { reactionDetailMsg = msg },
                         onOpenMoreEmojis = { emojiPickerMsg = msg },
                         onJumpToReply = { targetId ->
@@ -1017,7 +1260,46 @@ fun ChatRoomScreen(
                         },
                         onOpenEditHistory = { editHistoryMsg = msg },
                         showEditHistoryLink = me.showEditHistory,
-                        onSuspiciousTap = { title, details, url -> securityWarning = Triple(title, details, url) }
+                        onSuspiciousTap = { title, details, url -> securityWarning = Triple(title, details, url) },
+                        onToggleStar = { vm.toggleStarMessage(conversation.id, msg) },
+                        playbackPositionMs = if (playingId == msg.id) playbackPositionMs else 0,
+                        playbackDurationMs = if (playingId == msg.id) playbackDurationMs else 0,
+                        onSeekTo = { posMs -> if (playingId == msg.id) voiceManager.seekTo(posMs) },
+                        onOpenAttachment = { target ->
+                            val cached = MediaDeviceHelper.findCachedMediaFile(context, target.id, target.attachmentName)
+                            if (target.messageType == MessageType.VIDEO) {
+                                if (cached != null) {
+                                    playingVideo = Uri.fromFile(cached) to (target.attachmentName ?: "Video")
+                                } else {
+                                    vm.notify(
+                                        if (strings.isArabic)
+                                            "الفيديو غير محفوظ محليًا على هذا الجهاز. النقل السحابي الكامل للفيديو يتطلب تفعيل Firebase Storage."
+                                        else
+                                            "Video is not cached on this device. Remote video transfer requires Firebase Storage."
+                                    )
+                                }
+                            } else {
+                                if (cached != null) {
+                                    when (MediaDeviceHelper.openFileSafely(context, cached, target.attachmentMime, target.attachmentName)) {
+                                        FileOpenOutcome.OPENED -> Unit
+                                        FileOpenOutcome.NO_VIEWER_APP -> vm.notify(if (strings.isArabic) "لا يوجد تطبيق مثبت لفتح هذا النوع من الملفات." else "No app installed to open this file type.")
+                                        FileOpenOutcome.DANGEROUS_BLOCKED -> vm.notify(if (strings.isArabic) "تم حظر فتح الملف لأسباب أمنية." else "Blocked opening unsafe file.")
+                                        else -> vm.notify(if (strings.isArabic) "تعذّر فتح الملف." else "Could not open file.")
+                                    }
+                                } else {
+                                    vm.notify(
+                                        if (strings.isArabic)
+                                            "الملف غير محفوظ محليًا على هذا الجهاز. النقل السحابي للملفات يتطلب تفعيل Firebase Storage."
+                                        else
+                                            "File is not cached locally. Cross-device file transfer requires Firebase Storage."
+                                    )
+                                }
+                            }
+                        },
+                        customOutgoingBg = chatBubblePreset.outgoingBg(rysal.isDark),
+                        customOutgoingFg = chatBubblePreset.outgoingFg(rysal.isDark),
+                        customBorder = chatBubblePreset.border(rysal.isDark),
+                        onRemind = { reminderTargetMessage = msg }
                     )
                 }
 
@@ -1136,6 +1418,7 @@ fun ChatRoomScreen(
                                 Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonDanger)
                             }
                             IconButton(
+                                enabled = !v.exceedsInlineLimit && !v.inlineBase64.isNullOrBlank(),
                                 onClick = {
                                     vm.sendMessage(
                                         conv = conversation,
@@ -1144,7 +1427,8 @@ fun ChatRoomScreen(
                                         type = MessageType.VOICE,
                                         mediaInlineData = v.inlineBase64,
                                         voiceDurationSec = v.durationSec,
-                                        waveform = v.waveform
+                                        waveform = v.waveform,
+                                        topicId = selectedTopicId
                                     )
                                     previewVoice = null
                                 },
@@ -1154,7 +1438,7 @@ fun ChatRoomScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(rysal.accent),
+                                        .background(if (!v.exceedsInlineLimit && !v.inlineBase64.isNullOrBlank()) rysal.accent else rysal.bubbleMeta.copy(alpha = 0.4f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -1263,7 +1547,27 @@ fun ChatRoomScreen(
                             .background(rysal.accent)
                             .clickable {
                                 recording = false
-                                previewVoice = voiceManager.stopRecording()
+                                when (val res = voiceManager.stopRecordingDetailed()) {
+                                    is VoiceStopResult.Success -> {
+                                        previewVoice = res.note
+                                        if (res.note.exceedsInlineLimit) {
+                                            vm.notify(
+                                                if (strings.isArabic)
+                                                    "التسجيل يتجاوز الحد المباشر في Firestore. لإرسال تسجيلات طويلة يلزم تفعيل Firebase Storage."
+                                                else
+                                                    "Recording exceeds inline Firestore limit. Firebase Storage is required for long recordings."
+                                            )
+                                        }
+                                    }
+                                    is VoiceStopResult.Failure -> {
+                                        val msg = when (res.reason) {
+                                            VoiceStopError.TOO_SHORT -> if (strings.isArabic) "التسجيل قصير جدًا" else "Recording too short"
+                                            VoiceStopError.EMPTY_OR_CORRUPT -> if (strings.isArabic) "التسجيل فارغ أو غير صالح" else "Recording empty or invalid"
+                                            VoiceStopError.RECORDER_FAILURE -> if (strings.isArabic) "تعذّر حفظ التسجيل الصوتي" else "Could not save voice recording"
+                                        }
+                                        vm.notify(msg)
+                                    }
+                                }
                             }
                             .testTag("stop_recording_button"),
                         contentAlignment = Alignment.Center
@@ -1303,6 +1607,26 @@ fun ChatRoomScreen(
                                         onClick = {
                                             showAttachMenu = false
                                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null, tint = rysal.accentStrong) },
+                                        text = { Text(if (strings.isArabic) "التقاط صورة بالكاميرا" else "Take photo") },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            val hasCam = ContextCompat.checkSelfPermission(
+                                                context, Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasCam) launchCameraCapture()
+                                            else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Videocam, null, tint = rysal.accentStrong) },
+                                        text = { Text(if (strings.isArabic) "فيديو" else "Video") },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                                         }
                                     )
                                     DropdownMenuItem(
@@ -1362,7 +1686,8 @@ fun ChatRoomScreen(
                                     value = input,
                                     onValueChange = {
                                         input = it
-                                        vm.setTyping(conversation.id, it.isNotBlank())
+                                        if (prefs.showTypingIndicator) vm.setTyping(conversation.id, it.isNotBlank())
+                                        else vm.setTyping(conversation.id, false)
                                         vm.saveDraft(conversation.id, it)
                                     },
                                     maxLines = 5,
@@ -1379,12 +1704,17 @@ fun ChatRoomScreen(
                             if (input.isEmpty()) {
                                 IconButton(
                                     onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    }
+                                        val hasCam = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasCam) launchCameraCapture()
+                                        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    },
+                                    modifier = Modifier.testTag("chat_camera_button")
                                 ) {
                                     Icon(
                                         Icons.Rounded.PhotoCamera,
-                                        contentDescription = "Photo",
+                                        contentDescription = if (strings.isArabic) "التقاط صورة" else "Capture photo",
                                         tint = rysal.bubbleMeta,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -1414,6 +1744,7 @@ fun ChatRoomScreen(
                                         val textToSend = input
                                         input = ""
                                         vm.saveDraft(conversation.id, "")
+                                        ChatFeedbackHelper.gentleTap(localView, prefs.chatSoundsEnabled, prefs.reduceMotion)
                                         val et = editTarget
                                         if (et != null) {
                                             vm.editMessageWithHistory(conversation.id, et, textToSend)
@@ -1473,38 +1804,112 @@ fun ChatRoomScreen(
         }
     }
 
-    // Full-screen Photo Viewer Dialog
+    // Full-screen Zoomable Photo Viewer Dialog
     viewingImageBase64?.let { imgB64 ->
-        val bmp = remember(imgB64) { MediaHelper.decodeBase64Bitmap(imgB64) }
-        Dialog(
-            onDismissRequest = { viewingImageBase64 = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.96f))
-                    .clickable { viewingImageBase64 = null }
-            ) {
-                if (bmp != null) {
-                    AsyncImage(
-                        model = bmp,
-                        contentDescription = "Photo preview",
-                        modifier = Modifier.fillMaxSize().padding(12.dp),
-                        contentScale = ContentScale.Fit
+        ZoomableImageViewerDialog(
+            base64 = imgB64,
+            onDismiss = { viewingImageBase64 = null }
+        )
+    }
+
+    // Pre-send Image Preview Dialog
+    previewImage?.let { prepared ->
+        ImagePreviewSendDialog(
+            prepared = prepared,
+            onConfirmSend = { caption ->
+                previewImage = null
+                vm.sendMessage(
+                    conv = conversation,
+                    me = me,
+                    text = caption,
+                    type = MessageType.IMAGE,
+                    mediaInlineData = prepared.base64,
+                    attachmentName = prepared.originalName,
+                    attachmentMime = "image/jpeg",
+                    attachmentSizeBytes = prepared.compressedBytes.toLong(),
+                    topicId = selectedTopicId
+                )
+            },
+            onDismiss = { previewImage = null }
+        )
+    }
+
+    // Pre-send Video Preview Dialog
+    previewVideo?.let { (uri, info, meta) ->
+        VideoPreviewSendDialog(
+            fileInfo = info,
+            metadata = meta,
+            onConfirmSend = {
+                previewVideo = null
+                val reservedId = "msg_${UUID.randomUUID().toString().replace("-", "")}"
+                coroutineScope.launch {
+                    val ext = MediaValidation.extractExtension(info.name).ifBlank { "mp4" }
+                    withContext(Dispatchers.IO) {
+                        MediaDeviceHelper.copyUriToMediaCache(context, uri, reservedId, ext)
+                    }
+                    vm.sendMessageWithId(
+                        messageId = reservedId,
+                        conv = conversation,
+                        me = me,
+                        text = info.name,
+                        type = MessageType.VIDEO,
+                        voiceDurationSec = (meta.durationMs / 1000L).coerceAtLeast(0L),
+                        attachmentName = info.name,
+                        attachmentMime = info.mimeType,
+                        attachmentSizeBytes = info.sizeBytes,
+                        topicId = selectedTopicId
                     )
                 }
-                IconButton(
-                    onClick = { viewingImageBase64 = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = Color.White)
+            },
+            onDismiss = { previewVideo = null }
+        )
+    }
+
+    // Pre-send Document/File Preview Dialog
+    previewFile?.let { (uri, info) ->
+        FilePreviewSendDialog(
+            fileInfo = info,
+            onConfirmSend = {
+                previewFile = null
+                val reservedId = "msg_${UUID.randomUUID().toString().replace("-", "")}"
+                coroutineScope.launch {
+                    val ext = MediaValidation.extractExtension(info.name)
+                    withContext(Dispatchers.IO) {
+                        MediaDeviceHelper.copyUriToMediaCache(context, uri, reservedId, ext)
+                    }
+                    vm.sendMessageWithId(
+                        messageId = reservedId,
+                        conv = conversation,
+                        me = me,
+                        text = info.name,
+                        type = MessageType.FILE,
+                        attachmentName = info.name,
+                        attachmentMime = info.mimeType,
+                        attachmentSizeBytes = info.sizeBytes,
+                        topicId = selectedTopicId
+                    )
                 }
-            }
-        }
+            },
+            onDismiss = { previewFile = null }
+        )
+    }
+
+    // In-App Video Player Dialog
+    playingVideo?.let { (uri, title) ->
+        VideoPlayerDialog(
+            videoUri = uri,
+            title = title,
+            onDismiss = { playingVideo = null }
+        )
+    }
+
+    if (processingMedia) {
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text(if (strings.isArabic) "جاري تجهيز الوسائط..." else "Preparing media...") },
+            text = { Text(if (strings.isArabic) "يتم التحقق من الصيغة والحجم وضبط الاتجاه." else "Validating format, size, and orientation.") }
+        )
     }
 
     // Forward Dialog
@@ -1541,9 +1946,10 @@ fun ChatRoomScreen(
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LuxuryAvatar(name = dest.displayTitle(me.uid), size = 36.dp)
+                            val destTitle = peerDir.conversationTitle(dest, me.uid)
+                            LuxuryAvatar(name = destTitle, size = 36.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text(dest.displayTitle(me.uid), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                            Text(destTitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -1560,9 +1966,10 @@ fun ChatRoomScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LuxuryAvatar(name = conversation.displayTitle(me.uid), size = 44.dp)
+                    val sheetTitle = peerDir.conversationTitle(conversation, me.uid)
+                    LuxuryAvatar(name = sheetTitle, size = 44.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(conversation.displayTitle(me.uid), color = rysal.accentStrong, fontWeight = FontWeight.Bold)
+                    Text(sheetTitle, color = rysal.accentStrong, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
@@ -1572,7 +1979,9 @@ fun ChatRoomScreen(
                         Text("رابط الدعوة: rysal://group/${conversation.inviteCode}", color = rysal.accent, style = MaterialTheme.typography.bodyMedium)
                         Text("الأعضاء: ${conversation.memberUids.size}", color = rysal.bubbleMeta)
                     } else {
-                        Text("@${conversation.peerUsername(me.uid)}", color = rysal.accent, fontWeight = FontWeight.Medium)
+                        val infoPeerUid = conversation.memberUids.firstOrNull { it != me.uid }
+                        val freshUname = peerDir.usernameFor(infoPeerUid, conversation.peerUsername(me.uid))
+                        Text("@$freshUname", color = rysal.accent, fontWeight = FontWeight.Medium)
                     }
                     HorizontalDivider(color = rysal.dividerSubtle)
                     TextButton(onClick = { showInfoSheet = false; showReportDialog = true }) {
@@ -1614,7 +2023,7 @@ fun ChatRoomScreen(
                 TextButton(onClick = {
                     val peer = conversation.memberUids.firstOrNull { it != me.uid } ?: ""
                     if (peer.isNotBlank()) {
-                        vm.submitReport(peer, conversation.peerUsername(me.uid).ifBlank { "user" }, reason, details)
+                        vm.submitReport(peer, peerDir.usernameFor(peer, conversation.peerUsername(me.uid)).ifBlank { "user" }, reason, details)
                     }
                     showReportDialog = false
                 }) { Text(strings.send, color = CrimsonDanger, fontWeight = FontWeight.Bold) }
@@ -1662,7 +2071,39 @@ fun ChatRoomScreen(
         ChatMediaHubDialog(
             messages = visibleMessages,
             onOpenImage = { showMediaHub = false; viewingImageBase64 = it },
-            onDismiss = { showMediaHub = false }
+            onDismiss = { showMediaHub = false },
+            onOpenAttachment = { target ->
+                showMediaHub = false
+                val cached = MediaDeviceHelper.findCachedMediaFile(context, target.id, target.attachmentName)
+                if (target.messageType == MessageType.VIDEO) {
+                    if (cached != null) {
+                        playingVideo = Uri.fromFile(cached) to (target.attachmentName ?: "Video")
+                    } else {
+                        vm.notify(
+                            if (strings.isArabic)
+                                "الفيديو غير محفوظ محليًا على هذا الجهاز. النقل السحابي الكامل يتطلب Firebase Storage."
+                            else
+                                "Video is not cached on this device. Remote transfer requires Firebase Storage."
+                        )
+                    }
+                } else {
+                    if (cached != null) {
+                        when (MediaDeviceHelper.openFileSafely(context, cached, target.attachmentMime, target.attachmentName)) {
+                            FileOpenOutcome.OPENED -> Unit
+                            FileOpenOutcome.NO_VIEWER_APP -> vm.notify(if (strings.isArabic) "لا يوجد تطبيق مثبت لفتح هذا الملف." else "No app installed to open this file.")
+                            FileOpenOutcome.DANGEROUS_BLOCKED -> vm.notify(if (strings.isArabic) "تم حظر فتح الملف لأسباب أمنية." else "Blocked unsafe file.")
+                            else -> vm.notify(if (strings.isArabic) "تعذّر فتح الملف." else "Could not open file.")
+                        }
+                    } else {
+                        vm.notify(
+                            if (strings.isArabic)
+                                "الملف غير محفوظ محليًا على هذا الجهاز. النقل السحابي يتطلب Firebase Storage."
+                            else
+                                "File is not cached locally. Remote transfer requires Firebase Storage."
+                        )
+                    }
+                }
+            }
         )
     }
 
@@ -1779,6 +2220,66 @@ fun ChatRoomScreen(
                 )
             },
             onDismiss = { pendingRiskyFile = null }
+        )
+    }
+
+    if (showCustomizationDialog) {
+        ChatCustomizationDialog(
+            currentCustomization = chatCustomization,
+            onDismiss = { showCustomizationDialog = false },
+            onSave = { updated ->
+                vm.saveChatCustomization(conversation.id, updated)
+                coroutineScope.launch { app?.preferencesManager?.setChatCustomizationRaw(conversation.id, updated.encode()) }
+                showCustomizationDialog = false
+            },
+            onResetDefault = {
+                vm.resetChatCustomization(conversation.id)
+                coroutineScope.launch { app?.preferencesManager?.setChatCustomizationRaw(conversation.id, null) }
+                showCustomizationDialog = false
+            }
+        )
+    }
+
+    if (showMotdDialog) {
+        MessageOfTheDayEditorDialog(
+            initialText = conversation.motdText,
+            onDismiss = { showMotdDialog = false },
+            onSave = { text ->
+                vm.setMessageOfTheDay(conversation, text, me.displayName)
+                showMotdDialog = false
+            },
+            onDelete = {
+                vm.setMessageOfTheDay(conversation, "", me.displayName)
+                showMotdDialog = false
+            }
+        )
+    }
+
+    reminderTargetMessage?.let { targetMsg ->
+        MessageReminderEditorDialog(
+            messageSnippet = targetMsg.text.ifBlank { targetMsg.attachmentName ?: targetMsg.messageType.name },
+            onDismiss = { reminderTargetMessage = null },
+            onSave = { note, triggerMs ->
+                vm.upsertReminder(
+                    context = context,
+                    conversationId = conversation.id,
+                    conversationTitle = conversation.displayTitle(me.uid),
+                    messageId = targetMsg.id,
+                    messageSnippet = targetMsg.text.ifBlank { targetMsg.attachmentName ?: targetMsg.messageType.name },
+                    note = note,
+                    triggerAtMs = triggerMs
+                )
+                reminderTargetMessage = null
+            }
+        )
+    }
+
+    if (showUpcomingRemindersDialog) {
+        val allReminders by vm.reminders.collectAsStateWithLifecycle()
+        UpcomingRemindersDialog(
+            reminders = allReminders,
+            onDismiss = { showUpcomingRemindersDialog = false },
+            onDelete = { id -> vm.deleteReminder(context, id) }
         )
     }
 }

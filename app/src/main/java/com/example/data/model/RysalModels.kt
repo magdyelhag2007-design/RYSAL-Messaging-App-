@@ -202,6 +202,8 @@ data class Conversation(
     val lastMessageText: String = "",
     val lastMessageType: String = MessageType.TEXT.name,
     val lastMessageSenderUid: String = "",
+    val lastMessageId: String? = null,
+    val unreadCounts: Map<String, Long> = emptyMap(),
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     val pinnedMessageId: String? = null,
     val typingUid: String? = null,
@@ -217,6 +219,11 @@ data class Conversation(
     val permAntiSpamEnabled: Boolean = true,
     val topicList: List<String> = emptyList(),
     val announcementText: String = "",
+    // Phase 4: Message of the Day (separate from pinned messages and group announcements)
+    val motdText: String = "",
+    val motdAuthorUid: String = "",
+    val motdAuthorName: String = "",
+    @ServerTimestamp val motdUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -235,7 +242,28 @@ data class Conversation(
         val peerUid = memberUids.firstOrNull { it != currentUid } ?: return ""
         return participantUsernames[peerUid].orEmpty()
     }
+
+    fun unreadCountFor(uid: String): Long =
+        (unreadCounts[uid] ?: 0L).coerceAtLeast(0L)
+
+    fun isPeerTypingActive(
+        currentUid: String,
+        nowMs: Long = System.currentTimeMillis(),
+        maxStaleMs: Long = 15_000L
+    ): Boolean {
+        val typist = typingUid?.trim().orEmpty()
+        if (typist.isEmpty() || typist == currentUid) return false
+        val tsMs = typingUpdatedAt?.toDate()?.time ?: return false
+        val ageMs = nowMs - tsMs
+        return ageMs in -5_000L..maxStaleMs
+    }
 }
+
+fun sortMessagesChronologically(messages: List<ChatMessage>): List<ChatMessage> =
+    messages.sortedWith(
+        compareBy<ChatMessage> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            .thenBy { it.id }
+    )
 
 @Keep
 @IgnoreExtraProperties
@@ -269,6 +297,7 @@ data class ChatMessage(
     val editHistory: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
     val reactionNames: Map<String, String> = emptyMap(),
+    val starredBy: Map<String, Boolean> = emptyMap(),
     val topicId: String? = null,
     val isAnnouncement: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -279,7 +308,16 @@ data class ChatMessage(
 
     val statusEnum: MessageStatus
         get() = enumValues<MessageStatus>().firstOrNull { it.name == status } ?: MessageStatus.SENT
+
+    fun isStarredBy(uid: String): Boolean = uid.isNotBlank() && starredBy[uid] == true
 }
+
+data class StarredMessageItem(
+    val conversationId: String,
+    val conversationTitle: String,
+    val isGroup: Boolean,
+    val message: ChatMessage
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -298,7 +336,24 @@ data class Story(
     val archived: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val expiresAtMs: Long = 0L
-)
+) {
+    /**
+     * Prefers server-trusted createdAt + 24h so a tampered/skewed device clock
+     * cannot keep expired stories alive or expire valid ones prematurely.
+     */
+    fun effectiveExpiresAtMs(ttlMs: Long = 24L * 60L * 60L * 1000L): Long {
+        val serverCreatedMs = createdAt?.toDate()?.time
+        return if (serverCreatedMs != null && serverCreatedMs > 0L) serverCreatedMs + ttlMs else expiresAtMs
+    }
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = effectiveExpiresAtMs()
+        return exp > 0L && nowMs >= exp
+    }
+
+    fun remainingMs(nowMs: Long = System.currentTimeMillis()): Long =
+        (effectiveExpiresAtMs() - nowMs).coerceAtLeast(0L)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -484,4 +539,10 @@ fun isValidUsernameFormat(raw: String): Boolean {
 fun directConversationId(uidA: String, uidB: String): String {
     val pair = listOf(uidA, uidB).sorted()
     return "dm_${pair[0]}_${pair[1]}"
+}
+
+fun formatUnreadBadge(count: Long): String = when {
+    count <= 0L -> ""
+    count > 99L -> "99+"
+    else -> count.toString()
 }

@@ -17,11 +17,23 @@
 - **Metadata sync:** Updated `metadata.json` description to reflect RYSAL's green/white/dark design (name and capabilities unchanged).
 - **Repository & CI hygiene:** Hardened `.gitignore` (excludes all keystores, `.env`, `.apk`, `.zip`, temp logs), added GitHub Actions APK build workflow (`.github/workflows/build-apk.yml`), and added this `CHANGELOG.md`.
 
-### Visual & Build Updates (Carried from v2.2.0 baseline)
-- Completed emerald green, white, and dark-mode redesign (removed remaining gold/amber hexes and dark black launch theme).
-- Regenerated emerald `img_owner_banner.jpg` and adaptive launcher icons across all 5 mipmap densities.
-- Fixed clipped KPI pills on `OwnerAdminDashboardScreen` and bound hero badge dynamically to `BuildConfig.VERSION_NAME`.
-- Enabled ABI splits (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` + universal APK) and legacy native lib packaging for smaller downloads.
+### Phase 3 — Media, Stories, Files & Voice Hardening
+- **Media & EXIF Prep:** Added EXIF orientation auto-rotation (`ExifInterface`), subsampled bitmap decoding, and strict attachment/video validation (`MediaValidation`, `MediaDeviceHelper`).
+- **In-app Video & Safe Local File Caching:** Added `VideoPlayerDialog` with seek/mute/error states and `FileProvider` canonical confinement (`cacheDir/media_cache`, `cacheDir/voice_notes`) with zero broad storage permissions.
+- **Voice Note Hardening:** Single active playback enforcement, playback speed steps (`0.5x–3.0x`), seek support, minimum duration / corrupt-file guards, and guaranteed `MediaRecorder`/`MediaPlayer` cleanup on lifecycle leave.
+- **Stories 24h & Privacy:** Enforced exact audience allowlist + `hiddenFromUids` isolation, archive toggle, viewer tracking, and honest Storage limitations for non-inline binaries.
+
+### Phase 4 — RYSAL Touch, Eye-Comfort & Quiet Messaging
+- **Eye-Comfort Theme Refinement:** Soft sage-emerald light palette (`MistCanvas`, `SoftEmeraldAccent`) and deep muted dark palette (`ObsidianSlateBg`, `DeepJadeSurface`) for prolonged reading comfort.
+- **RYSAL Touch Features:** Message of the Day (`motdText`/`motdAuthor*`) per conversation, per-user synced chat wallpapers & bubble presets (`users/{uid}/chat_prefs/{conversationId}`), synced last-read unread divider, Room + AlarmManager message reminders (`RysalDatabase` v4 with `MIGRATION_3_4`), advanced in-chat search filters, quiet reading & reduce-motion accessibility toggles, and notification timing controls.
+
+### Phase 5 — Final Comprehensive Audit & Production Readiness
+- **Code-to-Rules Parity & Blueprint Sync:** Audited all 12 security domains across Kotlin repositories, UI lifecycles, `firestore.rules`, and updated `firebase-blueprint.json` with Phase 2–4 schemas.
+- **Visual & Build Updates (Carried from v2.2.0 baseline):**
+  - Completed emerald green, white, and dark-mode redesign (removed remaining gold/amber hexes and dark black launch theme).
+  - Regenerated emerald `img_owner_banner.jpg` and adaptive launcher icons across all 5 mipmap densities.
+  - Fixed clipped KPI pills on `OwnerAdminDashboardScreen` and bound hero badge dynamically to `BuildConfig.VERSION_NAME`.
+  - Enabled ABI splits (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` + universal APK) and legacy native lib packaging for smaller downloads.
 
 ## [2.1.0] — versionCode `2`
 - Phase 2 messaging, reactions, disappearing messages, edit history, polls, topics, anti-spam, encrypted local backups, WebRTC ICE restart & diagnostics.

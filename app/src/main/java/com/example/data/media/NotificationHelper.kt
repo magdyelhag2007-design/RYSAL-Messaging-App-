@@ -24,6 +24,7 @@ object NotificationHelper {
     const val CHANNEL_FRIENDS = "rysal_friends"
     const val CHANNEL_STORIES = "rysal_stories"
     const val CHANNEL_CALLS = "rysal_calls"
+    const val CHANNEL_REMINDERS = "rysal_reminders"
     private const val INCOMING_CALL_NOTIF_ID = 9001
 
     fun createChannels(context: Context) {
@@ -46,6 +47,10 @@ object NotificationHelper {
                     description = "إشعارات طلبات الصداقة والقبول"
                     enableVibration(true)
                 },
+                NotificationChannel(CHANNEL_REMINDERS, "تذكيرات الرسائل", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "تنبيهات التذكيرات المجدولة داخل محادثات RYSAL"
+                    enableVibration(true)
+                },
                 NotificationChannel(CHANNEL_STORIES, "القصص الجديدة", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "إشعارات نشر القصص الجديدة"
                 },
@@ -64,6 +69,11 @@ object NotificationHelper {
             )
             channels.forEach { nm.createNotificationChannel(it) }
         }
+    }
+
+    fun canDeliverNotifications(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        return canNotify(context)
     }
 
     private fun canNotify(context: Context): Boolean {
@@ -97,8 +107,11 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(
-                if (channelId == CHANNEL_MESSAGES || channelId == CHANNEL_REPLIES) NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT
+                if (channelId == CHANNEL_MESSAGES || channelId == CHANNEL_REPLIES || channelId == CHANNEL_REMINDERS) {
+                    NotificationCompat.PRIORITY_HIGH
+                } else {
+                    NotificationCompat.PRIORITY_DEFAULT
+                }
             )
             .setAutoCancel(true)
             .setContentIntent(pending)
@@ -137,6 +150,41 @@ object NotificationHelper {
 
     fun showStoryNotification(context: Context, authorName: String, id: Int) {
         notifySimple(context, CHANNEL_STORIES, "قصة جديدة", "نشر $authorName قصة جديدة", id)
+    }
+
+    fun showReminderNotification(
+        context: Context,
+        title: String,
+        body: String,
+        conversationId: String,
+        messageId: String,
+        id: Int
+    ) {
+        if (!canDeliverNotifications(context)) return
+        createChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("extra_reminder_conv_id", conversationId)
+            putExtra("extra_reminder_msg_id", messageId)
+        }
+        val pending = PendingIntent.getActivity(
+            context, id, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (_: SecurityException) {
+        }
     }
 
     fun showIncomingCallNotification(context: Context, callerName: String, isVideo: Boolean) {

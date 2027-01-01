@@ -28,22 +28,62 @@ data class PeerDirectoryState(
     val verifiedUsernames: Set<String> = emptySet(),
     val avatarByUid: Map<String, String> = emptyMap(),
     val avatarByUsername: Map<String, String> = emptyMap(),
-    val displayNameByUid: Map<String, String> = emptyMap()
+    val displayNameByUid: Map<String, String> = emptyMap(),
+    val usernameByUid: Map<String, String> = emptyMap()
 ) {
     fun avatarFor(uid: String?, username: String? = null): String? {
-        if (uid.isNullOrBlank()) return null
-        return avatarByUid[uid]?.takeIf { it.isNotBlank() }
+        if (!uid.isNullOrBlank()) {
+            avatarByUid[uid]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        if (!username.isNullOrBlank()) {
+            avatarByUsername[normalizeUsername(username)]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
+    fun usernameFor(uid: String?, fallback: String = ""): String {
+        if (!uid.isNullOrBlank()) {
+            usernameByUid[uid]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return fallback
+    }
+
+    fun displayNameFor(uid: String?, fallback: String = ""): String {
+        if (!uid.isNullOrBlank()) {
+            displayNameByUid[uid]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return fallback
+    }
+
+    fun conversationTitle(conv: Conversation, currentUid: String): String {
+        if (conv.conversationType == com.example.data.model.ConversationType.GROUP && conv.title.isNotBlank()) {
+            return conv.title
+        }
+        val peerUid = conv.memberUids.firstOrNull { it != currentUid } ?: currentUid
+        return displayNameFor(peerUid, "")
+            .ifBlank { conv.participantNames[peerUid].orEmpty() }
+            .ifBlank {
+                val uname = usernameFor(peerUid, conv.participantUsernames[peerUid].orEmpty())
+                if (uname.isNotBlank()) "@$uname" else ""
+            }
+            .ifBlank { conv.title.ifBlank { "RYSAL" } }
     }
 
     fun isOriginalOwner(uid: String?, username: String? = null): Boolean {
-        // Owner identity must be verified by immutable Firebase UID only.
-        return ownerUid.isNotBlank() && !uid.isNullOrBlank() && uid == ownerUid
+        if (ownerUid.isNotBlank() && uid == ownerUid) return true
+        if (ownerUsername.isNotBlank() && !username.isNullOrBlank() &&
+            normalizeUsername(username) == normalizeUsername(ownerUsername)
+        ) return true
+        return false
     }
 
     fun isVerified(uid: String?, username: String? = null): Boolean {
         // Sole OWNER is ALWAYS verified permanently
         if (isOriginalOwner(uid, username)) return true
-        if (!uid.isNullOrBlank() && uid in verifiedUids) return true
+        if (!uid.isNullOrBlank()) {
+            return uid in verifiedUids
+        }
+        if (!username.isNullOrBlank() && normalizeUsername(username) in verifiedUsernames) return true
         return false
     }
 }
@@ -64,8 +104,6 @@ class RysalPeerDirectory(
     val state: StateFlow<PeerDirectoryState> = _state.asStateFlow()
 
     private val usernameListeners = mutableMapOf<String, ListenerRegistration>()
-    private val avatarListeners = mutableMapOf<String, ListenerRegistration>()
-    private val profileRequestVersions = mutableMapOf<String, Long>()
     private var verifiedRegListener: ListenerRegistration? = null
 
     fun startVerifiedListener() {
@@ -91,15 +129,10 @@ class RysalPeerDirectory(
     fun syncOwnerLock(ownerLock: OwnerLock?) {
         if (ownerLock == null) return
         val cleanOwnerUsername = normalizeUsername(ownerLock.ownerUsername)
-        _state.update { current ->
-            val ownerChanged =
-                current.ownerUid != ownerLock.ownerUid ||
-                current.ownerUsername != cleanOwnerUsername
-
-            current.copy(
+        _state.update {
+            it.copy(
                 ownerUid = ownerLock.ownerUid,
-                ownerUsername = cleanOwnerUsername,
-                ownerCard = if (ownerChanged) null else current.ownerCard
+                ownerUsername = cleanOwnerUsername
             )
         }
         if (cleanOwnerUsername.length >= 3) {
@@ -115,56 +148,33 @@ class RysalPeerDirectory(
         requests: List<FriendRequest>,
         stories: List<Story>
     ) {
-        val usernames = mutableSetOf<String>()
-        val peerUids = mutableSetOf<String>()
-
-        if (myUsername.isNotBlank()) usernames.add(normalizeUsername(myUsername))
-
-        conversations.forEach { conv ->
-            conv.memberUids
-                .filter { it.isNotBlank() && it != myUid }
-                .forEach { peerUids.add(it) }
-
-            val peerUname = conv.peerUsername(myUid)
-            if (peerUname.isNotBlank()) usernames.add(normalizeUsername(peerUname))
-            conv.participantUsernames.values.forEach { u ->
-                if (u.isNotBlank()) usernames.add(normalizeUsername(u))
-            }
+        // Prioritize self, owner, active conversations, contacts, requests, then stories
+        val ordered = LinkedHashSet<String>()
+        fun addIfValid(raw: String) {
+            val clean = normalizeUsername(raw)
+            if (clean.length in 3..24) ordered.add(clean)
         }
-
-        contacts.forEach { c ->
-            if (c.friendUid.isNotBlank() && c.friendUid != myUid) {
-                peerUids.add(c.friendUid)
-            }
-            if (c.friendUsername.isNotBlank()) {
-                usernames.add(normalizeUsername(c.friendUsername))
-            }
-        }
-
-        requests.forEach { r ->
-            if (r.fromUid.isNotBlank() && r.fromUid != myUid) peerUids.add(r.fromUid)
-            if (r.toUid.isNotBlank() && r.toUid != myUid) peerUids.add(r.toUid)
-            if (r.fromUsername.isNotBlank()) usernames.add(normalizeUsername(r.fromUsername))
-            if (r.toUsername.isNotBlank()) usernames.add(normalizeUsername(r.toUsername))
-        }
-
-        stories.forEach { s ->
-            if (s.authorUid.isNotBlank() && s.authorUid != myUid) {
-                peerUids.add(s.authorUid)
-            }
-            if (s.authorUsername.isNotBlank()) {
-                usernames.add(normalizeUsername(s.authorUsername))
-            }
-        }
-
-        peerUids.forEach { uid -> watchAvatar(uid) }
-
+        addIfValid(myUsername)
         val ownerU = _state.value.ownerUsername
-        if (ownerU.isNotBlank()) usernames.add(ownerU)
+        addIfValid(ownerU)
+        conversations.forEach { conv ->
+            addIfValid(conv.peerUsername(myUid))
+            conv.participantUsernames.values.forEach { addIfValid(it) }
+        }
+        contacts.forEach { addIfValid(it.friendUsername) }
+        requests.forEach {
+            addIfValid(it.fromUsername)
+            addIfValid(it.toUsername)
+        }
+        stories.forEach { addIfValid(it.authorUsername) }
 
-        usernames.filter { it.length in 3..24 }.take(40).forEach { uname ->
+        val desired = ordered.take(120).toSet()
+        // Remove stale listeners for renamed or removed peers
+        (usernameListeners.keys - desired).forEach { staleUname ->
+            usernameListeners.remove(staleUname)?.remove()
+        }
+        desired.forEach { uname ->
             watchUsername(uname, isOwnerDoc = (uname == ownerU))
-            refreshSingleUsername(uname)
         }
     }
 
@@ -180,6 +190,13 @@ class RysalPeerDirectory(
         }
     }
 
+    fun evictUsername(rawUsername: String) {
+        val clean = normalizeUsername(rawUsername)
+        if (clean.isBlank()) return
+        usernameListeners.remove(clean)?.remove()
+        _state.update { cur -> cur.copy(avatarByUsername = cur.avatarByUsername - clean) }
+    }
+
     private fun watchUsername(cleanUsername: String, isOwnerDoc: Boolean) {
         if (cleanUsername in usernameListeners) return
         val reg = db.collection("usernames").document(cleanUsername)
@@ -190,87 +207,31 @@ class RysalPeerDirectory(
         usernameListeners[cleanUsername] = reg
     }
 
-    private fun watchAvatar(uid: String) {
-        if (uid.isBlank() || uid in avatarListeners) return
-
-        val reg = db.collection("userAvatars").document(uid)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    Log.w(tag, "Avatar access unavailable for $uid: ${err.message}")
-                    avatarListeners.remove(uid)
-                    return@addSnapshotListener
-                }
-                if (snap == null) return@addSnapshotListener
-                if (!snap.exists()) {
-                    _state.update { current ->
-                        current.copy(
-                            avatarByUid = current.avatarByUid - uid,
-                            ownerCard = current.ownerCard?.takeIf { it.uid != uid }
-                                ?: current.ownerCard?.copy(avatarInline = null)
-                        )
-                    }
-                    return@addSnapshotListener
-                }
-
-                val image = snap.getString("imageBase64")
-                    ?.takeIf { it.isNotBlank() }
-
-                _state.update { current ->
-                    current.copy(
-                        avatarByUid = if (image != null) {
-                            current.avatarByUid + (uid to image)
-                        } else {
-                            current.avatarByUid - uid
-                        },
-                        ownerCard = current.ownerCard?.takeIf { it.uid != uid }
-                            ?: current.ownerCard?.copy(avatarInline = image)
-                    )
-                }
-            }
-
-        avatarListeners[uid] = reg
-    }
-
     private fun applyUsernameDoc(snap: DocumentSnapshot, isOwnerDoc: Boolean) {
-        if (!snap.exists()) return
-
-        val idx = snap.toObject(
-            UsernameIndex::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        ) ?: return
-
-        if (idx.uid.isBlank()) return
-
-        val cleanUname = normalizeUsername(idx.username)
-        val documentUsername = normalizeUsername(snap.id)
-
-        // Validate that the username index matches its document ID.
-        if (cleanUname.isBlank() || cleanUname != documentUsername) return
-
-        // Avatar data must come only from the separately protected UID document.
-        watchAvatar(idx.uid)
-
-        val displayName = idx.displayName.takeIf { it.isNotBlank() }
-
-        _state.update { current ->
-            val stillCurrentOwner =
-                current.ownerUid == idx.uid && current.ownerUsername == cleanUname
-
-            current.copy(
-                ownerCard = if (stillCurrentOwner) {
-                    idx.copy(
-                        avatarInline = current.avatarByUid[idx.uid],
-                        displayName = displayName.orEmpty()
-                    )
-                } else {
-                    current.ownerCard
-                },
-                // Never import legacy avatarInline data from public username documents.
-                displayNameByUid = if (displayName != null) {
-                    current.displayNameByUid + (idx.uid to displayName)
-                } else {
-                    current.displayNameByUid - idx.uid
-                }
+        val docUname = normalizeUsername(snap.id)
+        if (!snap.exists()) {
+            // Stop watching deleted/renamed username doc to prevent listener leaks
+            usernameListeners.remove(docUname)?.remove()
+            _state.update { cur ->
+                val clearedByUname = cur.avatarByUsername - docUname
+                cur.copy(avatarByUsername = clearedByUname)
+            }
+            return
+        }
+        val idx = snap.toObject(UsernameIndex::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return
+        val avatar = idx.avatarInline?.takeIf { it.isNotBlank() }
+        val cleanUname = normalizeUsername(idx.username.ifBlank { snap.id })
+        _state.update { cur ->
+            val nextAvatarUid = if (avatar != null) cur.avatarByUid + (idx.uid to avatar) else cur.avatarByUid - idx.uid
+            val nextAvatarUname = if (avatar != null) cur.avatarByUsername + (cleanUname to avatar) else cur.avatarByUsername - cleanUname
+            val nextNames = if (idx.displayName.isNotBlank()) cur.displayNameByUid + (idx.uid to idx.displayName) else cur.displayNameByUid
+            val nextUsernames = if (cleanUname.isNotBlank()) cur.usernameByUid + (idx.uid to cleanUname) else cur.usernameByUid
+            cur.copy(
+                ownerCard = if (isOwnerDoc || idx.uid == cur.ownerUid) idx else cur.ownerCard,
+                avatarByUid = nextAvatarUid,
+                avatarByUsername = nextAvatarUname,
+                displayNameByUid = nextNames,
+                usernameByUid = nextUsernames
             )
         }
     }
@@ -280,7 +241,5 @@ class RysalPeerDirectory(
         verifiedRegListener = null
         usernameListeners.values.forEach { it.remove() }
         usernameListeners.clear()
-        avatarListeners.values.forEach { it.remove() }
-        avatarListeners.clear()
     }
 }
