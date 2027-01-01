@@ -456,6 +456,7 @@ class RysalSessionViewModel(
         lastSeen: PrivacyLevel,
         lastSeenAllowUids: List<String>,
         photo: PrivacyLevel,
+        photoAllowUids: List<String>,
         stories: PrivacyLevel,
         storiesAllowUids: List<String>,
         messages: PrivacyLevel,
@@ -465,7 +466,7 @@ class RysalSessionViewModel(
         val p2 = phase2Repo ?: return
         viewModelScope.launch {
             p2.updateAdvancedPrivacy(
-                lastSeen, lastSeenAllowUids, photo, stories, storiesAllowUids, messages, groups, showEditHistory
+                lastSeen, lastSeenAllowUids, photo, photoAllowUids, stories, storiesAllowUids, messages, groups, showEditHistory
             ).onSuccess { notify("تم حفظ إعدادات الخصوصية المتقدمة") }
                 .onFailure { notify(extractFirestoreErrorMessage(it, "تعذّر حفظ الخصوصية")) }
         }

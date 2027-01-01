@@ -124,6 +124,7 @@ fun SettingsScreen(
         lastSeen: PrivacyLevel,
         lastSeenAllowUids: List<String>,
         photo: PrivacyLevel,
+        photoAllowUids: List<String>,
         stories: PrivacyLevel,
         storiesAllowUids: List<String>,
         messages: PrivacyLevel,
@@ -586,6 +587,7 @@ fun SettingsScreen(
         var lastSeen by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyLastSeen } ?: PrivacyLevel.FRIENDS) }
         val lastSeenAllow = remember { mutableStateListOf(*me.privacyLastSeenAllowUids.toTypedArray()) }
         var photo by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyPhoto } ?: PrivacyLevel.EVERYONE) }
+        val photoAllow = remember { mutableStateListOf(*me.privacyPhotoAllowUids.toTypedArray()) }
         var stories by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyStories } ?: PrivacyLevel.FRIENDS) }
         val storiesAllow = remember { mutableStateListOf(*me.privacyStoriesAllowUids.toTypedArray()) }
         var privMessages by remember { mutableStateOf(enumValues<PrivacyLevel>().firstOrNull { it.name == me.privacyMessages } ?: PrivacyLevel.EVERYONE) }
@@ -637,8 +639,22 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (strings.isArabic) "الصورة الشخصية" else "Profile photo", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(PrivacyLevel.EVERYONE, PrivacyLevel.FRIENDS, PrivacyLevel.NOBODY)) { lvl ->
+                                items(PrivacyLevel.entries) { lvl ->
                                     FilterPillChip(label = privacyLabel(lvl), selected = photo == lvl, onClick = { photo = lvl })
+                                }
+                            }
+                            if (photo == PrivacyLevel.SPECIFIC && contacts.isNotEmpty()) {
+                                Text(if (strings.isArabic) "المسموح لهم برؤية صورتك:" else "Allowed photo viewers:", style = MaterialTheme.typography.labelSmall)
+                                contacts.take(12).forEach { c ->
+                                    val checked = c.friendUid in photoAllow
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                                        if (checked) photoAllow.remove(c.friendUid) else photoAllow.add(c.friendUid)
+                                    }) {
+                                        Checkbox(checked = checked, onCheckedChange = {
+                                            if (it) photoAllow.add(c.friendUid) else photoAllow.remove(c.friendUid)
+                                        })
+                                        Text("${c.friendDisplayName} (@${c.friendUsername})", style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }
@@ -700,7 +716,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     val adv = onUpdateAdvancedPrivacy
                     if (adv != null) {
-                        adv(lastSeen, lastSeenAllow.toList(), photo, stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
+                        adv(lastSeen, lastSeenAllow.toList(), photo, photoAllow.toList(), stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
                     } else {
                         onUpdatePrivacy(lastSeen, photo, stories)
                     }

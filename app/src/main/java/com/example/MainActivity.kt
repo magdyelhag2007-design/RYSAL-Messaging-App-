@@ -454,7 +454,7 @@ private fun AuthenticatedRysalApp(
             LaunchedEffect(ownerLock) {
                 peerDirectory.syncOwnerLock(ownerLock)
             }
-            LaunchedEffect(me.uid, me.username, conversations, contacts, requests, stories, ownerLock) {
+            LaunchedEffect(me.uid, me.username, conversations, contacts, requests, stories, ownerLock, isAppInForeground) {
                 peerDirectory.syncKnownPeers(
                     myUid = me.uid,
                     myUsername = me.username,
@@ -799,8 +799,8 @@ private fun AuthenticatedRysalApp(
                                                                         onOpenOwnerPanel = { if (isVerifiedOwner) showOwnerPanel = true },
                                                                         onSignOut = doSignOut,
                                                                         contacts = contacts,
-                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist ->
-                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist)
+                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist ->
+                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist)
                                                                         },
                                                                         onRevokeSingleSession = { sid -> vm.revokeSingleSession(sid) },
                                                                         onToggleNotificationCategory = { cat, en ->

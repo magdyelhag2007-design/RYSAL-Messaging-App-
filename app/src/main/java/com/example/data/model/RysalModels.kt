@@ -86,6 +86,16 @@ data class UsernameIndex(
 
 @Keep
 @IgnoreExtraProperties
+data class UserAvatar(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val imageBase64: String = "",
+    val revision: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
     val uid: String = "",
@@ -98,6 +108,7 @@ data class UserProfile(
     val privacyLastSeen: String = PrivacyLevel.FRIENDS.name,
     val privacyLastSeenAllowUids: List<String> = emptyList(),
     val privacyPhoto: String = PrivacyLevel.EVERYONE.name,
+    val privacyPhotoAllowUids: List<String> = emptyList(),
     val privacyStories: String = PrivacyLevel.FRIENDS.name,
     val privacyStoriesAllowUids: List<String> = emptyList(),
     val privacyMessages: String = PrivacyLevel.EVERYONE.name,

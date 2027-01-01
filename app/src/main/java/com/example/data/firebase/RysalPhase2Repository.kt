@@ -142,6 +142,7 @@ class RysalPhase2Repository(
         lastSeen: PrivacyLevel,
         lastSeenAllowUids: List<String>,
         photo: PrivacyLevel,
+        photoAllowUids: List<String>,
         stories: PrivacyLevel,
         storiesAllowUids: List<String>,
         messages: PrivacyLevel,
@@ -149,11 +150,14 @@ class RysalPhase2Repository(
         showEditHistory: Boolean
     ): Result<Unit> = try {
         val uid = requireUid()
-        db.collection("users").document(uid).update(
-            mapOf(
+        val userRef = db.collection("users").document(uid)
+        val avatarRef = db.collection("userAvatars").document(uid)
+        val cleanPhotoAllowUids = photoAllowUids.filter { it.isNotBlank() }.distinct().take(200)
+        val privacyUpdates = mapOf(
                 "privacyLastSeen" to lastSeen.name,
                 "privacyLastSeenAllowUids" to lastSeenAllowUids.distinct().take(200),
                 "privacyPhoto" to photo.name,
+                "privacyPhotoAllowUids" to cleanPhotoAllowUids,
                 "privacyStories" to stories.name,
                 "privacyStoriesAllowUids" to storiesAllowUids.distinct().take(200),
                 "privacyMessages" to messages.name,
@@ -161,7 +165,27 @@ class RysalPhase2Repository(
                 "showEditHistory" to showEditHistory,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
+        db.runTransaction { transaction ->
+            val userSnapshot = transaction.get(userRef)
+            val avatarSnapshot = transaction.get(avatarRef)
+            transaction.update(userRef, privacyUpdates)
+
+            val oldPhotoAllowUids = (userSnapshot.get("privacyPhotoAllowUids") as? List<*>)
+                ?.filterIsInstance<String>()?.filter { it.isNotBlank() }?.toSet().orEmpty()
+            val photoPrivacyChanged = userSnapshot.getString("privacyPhoto") != photo.name ||
+                oldPhotoAllowUids != cleanPhotoAllowUids.toSet()
+            if (photoPrivacyChanged && avatarSnapshot.exists()) {
+                val revision = avatarSnapshot.getLong("revision") ?: 0L
+                transaction.update(
+                    avatarRef,
+                    mapOf(
+                        "revision" to (revision + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            Unit
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

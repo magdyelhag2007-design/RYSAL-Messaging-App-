@@ -21,6 +21,7 @@ import com.example.data.model.OwnerLock
 import com.example.data.model.OwnerMetricType
 import com.example.data.model.PrivacyLevel
 import com.example.data.model.SystemConfig
+import com.example.data.model.UserAvatar
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.UserSession
@@ -39,6 +40,7 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -99,22 +101,30 @@ class RysalRepository(
     // --- USER PROFILE & ATOMIC FIRST-OWNER BOOTSTRAP ---
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
-        db.collection("users").document(uid).snapshots()
-            .map { snap ->
-                if (!snap.exists()) {
-                    null
-                } else {
-                    snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?.takeIf { it.uid == uid }
-                }
+        combine(
+            db.collection("users").document(uid).snapshots(),
+            db.collection("userAvatars").document(uid).snapshots()
+        ) { profileSnap, avatarSnap ->
+            if (!profileSnap.exists()) {
+                null
+            } else {
+                profileSnap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.takeIf { it.uid == uid }?.copy(
+                    avatarInline = avatarSnap.getString("imageBase64")
+                        ?: profileSnap.getString("avatarInline")
+                )
             }
-            .catch { error ->
-                val fsError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                if (fsError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == uid) handleFirestoreError(fsError ?: error, OperationType.GET, "users/$uid")
-                throw error
+        }.catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(fsError ?: error, OperationType.GET, "users/$uid")
             }
+            throw error
+        }
 
     companion object {
         const val DESIGNATED_OWNER_EMAIL = "magdyelhaag2@gmail.com"
@@ -278,6 +288,7 @@ class RysalRepository(
             val userRef = db.collection("users").document(uid)
             val lockRef = db.collection("system").document("owner_lock")
             val usernames = db.collection("usernames")
+            val avatarRef = db.collection("userAvatars").document(uid)
 
             db.runTransaction { transaction ->
                 val userSnapshot = transaction.get(userRef)
@@ -300,6 +311,7 @@ class RysalRepository(
                 } else {
                     transaction.get(newIndexRef)
                 }
+                val avatarSnapshot = transaction.get(avatarRef)
 
                 if (!oldIndexSnapshot.exists() || oldIndexSnapshot.getString("uid") != uid) {
                     throw IllegalStateException("تعذر التحقق من حجز اسم المستخدم الحالي")
@@ -316,9 +328,7 @@ class RysalRepository(
                     "bio" to trimmedBio,
                     "updatedAt" to now
                 )
-                if (avatarInline != null) {
-                    profilePayload["avatarInline"] = avatarInline
-                }
+                profilePayload["avatarInline"] = FieldValue.delete()
 
                 val indexPayload = mutableMapOf<String, Any>(
                     "uid" to uid,
@@ -334,13 +344,23 @@ class RysalRepository(
                 )
 
                 val preservedAvatar = avatarInline
-                    ?: userSnapshot.get("avatarInline")
-
-                if (preservedAvatar != null) {
-                    indexPayload["avatarInline"] = preservedAvatar
-                }
+                    ?: userSnapshot.getString("avatarInline")
+                    ?: oldIndexSnapshot.getString("avatarInline")
+                    ?: avatarSnapshot.getString("imageBase64")
 
                 transaction.update(userRef, profilePayload)
+
+                if (preservedAvatar != null) {
+                    transaction.set(
+                        avatarRef,
+                        mapOf(
+                            "uid" to uid,
+                            "imageBase64" to preservedAvatar,
+                            "revision" to ((avatarSnapshot.getLong("revision") ?: 0L) + 1L),
+                            "updatedAt" to now
+                        )
+                    )
+                }
 
                 if (newUsername == oldUsername) {
                     val indexUpdate = mutableMapOf<String, Any>(
@@ -348,9 +368,7 @@ class RysalRepository(
                         "bio" to trimmedBio,
                         "updatedAt" to now
                     )
-                    if (avatarInline != null) {
-                        indexUpdate["avatarInline"] = avatarInline
-                    }
+                    indexUpdate["avatarInline"] = FieldValue.delete()
                     transaction.update(oldIndexRef, indexUpdate)
                 } else {
                     transaction.set(newIndexRef, indexPayload)
@@ -385,14 +403,31 @@ class RysalRepository(
         stories: PrivacyLevel
     ): Result<Unit> = try {
         val uid = requireUid()
-        db.collection("users").document(uid).update(
-            mapOf(
+        val userRef = db.collection("users").document(uid)
+        val avatarRef = db.collection("userAvatars").document(uid)
+        val privacyUpdates = mapOf(
                 "privacyLastSeen" to lastSeen.name,
                 "privacyPhoto" to photo.name,
                 "privacyStories" to stories.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
+        db.runTransaction { transaction ->
+            val userSnapshot = transaction.get(userRef)
+            val avatarSnapshot = transaction.get(avatarRef)
+            transaction.update(userRef, privacyUpdates)
+
+            if (userSnapshot.getString("privacyPhoto") != photo.name && avatarSnapshot.exists()) {
+                val revision = avatarSnapshot.getLong("revision") ?: 0L
+                transaction.update(
+                    avatarRef,
+                    mapOf(
+                        "revision" to (revision + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            Unit
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

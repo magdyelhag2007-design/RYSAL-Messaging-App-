@@ -127,7 +127,8 @@ service cloud.firestore {
         (data.accountStatus == 'ACTIVE' || data.accountStatus == 'SUSPENDED' || data.accountStatus == 'BANNED') &&
         (data.privacyLastSeen == 'EVERYONE' || data.privacyLastSeen == 'FRIENDS' || data.privacyLastSeen == 'SPECIFIC' || data.privacyLastSeen == 'NOBODY') &&
         (!('privacyLastSeenAllowUids' in data) || (data.privacyLastSeenAllowUids is list && data.privacyLastSeenAllowUids.size() <= 200)) &&
-        (data.privacyPhoto == 'EVERYONE' || data.privacyPhoto == 'FRIENDS' || data.privacyPhoto == 'NOBODY') &&
+        (data.privacyPhoto == 'EVERYONE' || data.privacyPhoto == 'FRIENDS' || data.privacyPhoto == 'SPECIFIC' || data.privacyPhoto == 'NOBODY') &&
+    (!('privacyPhotoAllowUids' in data) || (data.privacyPhotoAllowUids is list && data.privacyPhotoAllowUids.size() <= 200)) &&
         (data.privacyStories == 'EVERYONE' || data.privacyStories == 'FRIENDS' || data.privacyStories == 'SPECIFIC' || data.privacyStories == 'NOBODY') &&
         (!('privacyStoriesAllowUids' in data) || (data.privacyStoriesAllowUids is list && data.privacyStoriesAllowUids.size() <= 200)) &&
         (!('privacyMessages' in data) || data.privacyMessages == 'EVERYONE' || data.privacyMessages == 'FRIENDS' || data.privacyMessages == 'NOBODY') &&
@@ -391,7 +392,7 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().username == usernameLower &&
         incoming().keys().hasAll(['uid', 'username', 'displayName', 'bio', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'createdAt', 'updatedAt']) &&
         isValidUsernameIndex(incoming()) &&
         (
           (!ownerLockExists() && isDesignatedOwnerEmail()) ||
@@ -414,6 +415,7 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().username == existing().username &&
         incoming().createdAt == existing().createdAt &&
+        !('avatarInline' in incoming()) &&
         isValidUsernameIndex(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarInline', 'updatedAt']);
       allow delete: if isSignedIn() &&
@@ -442,7 +444,7 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().accountStatus == 'ACTIVE' &&
         incoming().keys().hasAll(['uid', 'username', 'displayName', 'bio', 'role', 'accountStatus', 'privacyLastSeen', 'privacyPhoto', 'privacyStories', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'role', 'accountStatus', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarInline', 'role', 'accountStatus', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyPhotoAllowUids', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
         (
           (incoming().role == 'OWNER' && isAfterOwner()) ||
@@ -463,7 +465,7 @@ service cloud.firestore {
         (
           (isOwnerOf(userId) &&
             incoming().accountStatus == existing().accountStatus &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarInline', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarInline', 'privacyLastSeen', 'privacyLastSeenAllowUids', 'privacyPhoto', 'privacyPhotoAllowUids', 'privacyStories', 'privacyStoriesAllowUids', 'privacyMessages', 'privacyGroups', 'showEditHistory', 'online', 'appVersionCode', 'lastSeenAt', 'updatedAt'])) ||
           (isOwner() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt']))
         );
@@ -534,6 +536,58 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['friendUsername', 'friendDisplayName', 'relation', 'updatedAt']);
         allow delete: if isValidId(friendUid) && isOwnerOf(userId);
       }
+    }
+
+    // Private profile avatars: access follows the owner's photo privacy.
+    match /userAvatars/{uid} {
+      allow get: if isValidId(uid) && (
+        isOwnerOf(uid) ||
+        isOwner() ||
+        (
+          isSignedIn() &&
+          exists(userProfilePath(uid)) &&
+          (
+            get(userProfilePath(uid)).data.privacyPhoto == 'EVERYONE' ||
+            (
+              get(userProfilePath(uid)).data.privacyPhoto == 'SPECIFIC' &&
+              ('privacyPhotoAllowUids' in get(userProfilePath(uid)).data) &&
+              request.auth.uid in get(userProfilePath(uid)).data.privacyPhotoAllowUids
+            ) ||
+            (
+              get(userProfilePath(uid)).data.privacyPhoto == 'FRIENDS' &&
+              exists(/databases/$(database)/documents/users/$(uid)/contacts/$(request.auth.uid)) &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(uid)) &&
+              get(/databases/$(database)/documents/users/$(uid)/contacts/$(request.auth.uid)).data.relation == 'FRIEND' &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(uid)).data.relation == 'FRIEND'
+            )
+          )
+        )
+      );
+      allow list: if false;
+
+      allow create: if isValidId(uid) &&
+        isOwnerOf(uid) &&
+        incoming().keys().hasAll(['uid', 'imageBase64', 'revision', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'imageBase64', 'revision', 'updatedAt']) &&
+        incoming().uid == uid &&
+        incoming().imageBase64 is string &&
+        incoming().imageBase64.size() <= 120000 &&
+        incoming().revision is int &&
+        incoming().revision >= 0 &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isValidId(uid) &&
+        isOwnerOf(uid) &&
+        incoming().uid == existing().uid &&
+        incoming().uid == uid &&
+        incoming().imageBase64 is string &&
+        incoming().imageBase64.size() <= 120000 &&
+        incoming().revision is int &&
+        incoming().revision > existing().revision &&
+        isValidTimestamp(incoming().updatedAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['imageBase64', 'revision', 'updatedAt']);
+
+      allow delete: if false;
     }
 
     // 7. FRIEND REQUESTS: Deterministic ID {fromUid}_{toUid} prevents duplicates

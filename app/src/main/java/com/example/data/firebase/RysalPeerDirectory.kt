@@ -64,6 +64,7 @@ class RysalPeerDirectory(
     val state: StateFlow<PeerDirectoryState> = _state.asStateFlow()
 
     private val usernameListeners = mutableMapOf<String, ListenerRegistration>()
+    private val avatarListeners = mutableMapOf<String, ListenerRegistration>()
     private val profileRequestVersions = mutableMapOf<String, Long>()
     private var verifiedRegListener: ListenerRegistration? = null
 
@@ -138,6 +139,7 @@ class RysalPeerDirectory(
 
         usernames.filter { it.length in 3..24 }.take(40).forEach { uname ->
             watchUsername(uname, isOwnerDoc = (uname == ownerU))
+            refreshSingleUsername(uname)
         }
     }
 
@@ -163,6 +165,45 @@ class RysalPeerDirectory(
         usernameListeners[cleanUsername] = reg
     }
 
+    private fun watchAvatar(uid: String) {
+        if (uid.isBlank() || uid in avatarListeners) return
+
+        val reg = db.collection("userAvatars").document(uid)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null || !snap.exists()) {
+                    if (err != null) {
+                        Log.w(tag, "Avatar access unavailable for $uid: ${err.message}")
+                        avatarListeners.remove(uid)?.remove()
+                    }
+                    _state.update { current ->
+                        current.copy(
+                            avatarByUid = current.avatarByUid - uid,
+                            ownerCard = current.ownerCard?.takeIf { it.uid != uid }
+                                ?: current.ownerCard?.copy(avatarInline = null)
+                        )
+                    }
+                    return@addSnapshotListener
+                }
+
+                val image = snap.getString("imageBase64")
+                    ?.takeIf { it.isNotBlank() }
+
+                _state.update { current ->
+                    current.copy(
+                        avatarByUid = if (image != null) {
+                            current.avatarByUid + (uid to image)
+                        } else {
+                            current.avatarByUid - uid
+                        },
+                        ownerCard = current.ownerCard?.takeIf { it.uid != uid }
+                            ?: current.ownerCard?.copy(avatarInline = image)
+                    )
+                }
+            }
+
+        avatarListeners[uid] = reg
+    }
+
     private fun applyUsernameDoc(snap: DocumentSnapshot, isOwnerDoc: Boolean) {
         if (!snap.exists()) return
 
@@ -179,29 +220,29 @@ class RysalPeerDirectory(
         // Validate that the username index matches its document ID.
         if (cleanUname.isBlank() || cleanUname != documentUsername) return
 
-        // Username documents are readable by signed-in users and contain
-        // the public profile fields needed for displaying peer avatars.
-        val avatar = idx.avatarInline?.takeIf { it.isNotBlank() }
+        // Avatar data must come only from the separately protected UID document.
+        watchAvatar(idx.uid)
+
         val displayName = idx.displayName.takeIf { it.isNotBlank() }
 
-        _state.update { cur ->
+        _state.update { current ->
             val stillCurrentOwner =
-                cur.ownerUid == idx.uid && cur.ownerUsername == cleanUname
+                current.ownerUid == idx.uid && current.ownerUsername == cleanUname
 
-            cur.copy(
-                ownerCard = if (stillCurrentOwner) idx.copy(
-                    avatarInline = avatar,
-                    displayName = displayName.orEmpty()
-                ) else cur.ownerCard,
-                avatarByUid = if (avatar != null) {
-                    cur.avatarByUid + (idx.uid to avatar)
+            current.copy(
+                ownerCard = if (stillCurrentOwner) {
+                    idx.copy(
+                        avatarInline = current.avatarByUid[idx.uid],
+                        displayName = displayName.orEmpty()
+                    )
                 } else {
-                    cur.avatarByUid - idx.uid
+                    current.ownerCard
                 },
+                // Never import legacy avatarInline data from public username documents.
                 displayNameByUid = if (displayName != null) {
-                    cur.displayNameByUid + (idx.uid to displayName)
+                    current.displayNameByUid + (idx.uid to displayName)
                 } else {
-                    cur.displayNameByUid - idx.uid
+                    current.displayNameByUid - idx.uid
                 }
             )
         }
@@ -212,5 +253,7 @@ class RysalPeerDirectory(
         verifiedRegListener = null
         usernameListeners.values.forEach { it.remove() }
         usernameListeners.clear()
+        avatarListeners.values.forEach { it.remove() }
+        avatarListeners.clear()
     }
 }
