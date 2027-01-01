@@ -130,6 +130,7 @@ fun SettingsScreen(
         lastSeen: PrivacyLevel,
         lastSeenAllowUids: List<String>,
         photo: PrivacyLevel,
+        photoAllowUids: List<String>,
         stories: PrivacyLevel,
         storiesAllowUids: List<String>,
         messages: PrivacyLevel,
@@ -885,7 +886,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     val adv = onUpdateAdvancedPrivacy
                     if (adv != null) {
-                        adv(lastSeen, lastSeenAllow.toList(), photo, stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
+                        adv(lastSeen, lastSeenAllow.toList(), photo, emptyList(), stories, storiesAllow.toList(), privMessages, privGroups, showEditHistory)
                     } else {
                         onUpdatePrivacy(lastSeen, photo, stories)
                     }
