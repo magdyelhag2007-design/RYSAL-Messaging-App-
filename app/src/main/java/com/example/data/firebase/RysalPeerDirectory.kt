@@ -70,11 +70,9 @@ data class PeerDirectoryState(
     }
 
     fun isOriginalOwner(uid: String?, username: String? = null): Boolean {
-        if (ownerUid.isNotBlank() && uid == ownerUid) return true
-        if (ownerUsername.isNotBlank() && !username.isNullOrBlank() &&
-            normalizeUsername(username) == normalizeUsername(ownerUsername)
-        ) return true
-        return false
+        // Original ownership is proven ONLY by the immutable Firebase UID.
+        // A matching username alone must never grant owner identity.
+        return ownerUid.isNotBlank() && !uid.isNullOrBlank() && uid == ownerUid
     }
 
     fun isVerified(uid: String?, username: String? = null): Boolean {
