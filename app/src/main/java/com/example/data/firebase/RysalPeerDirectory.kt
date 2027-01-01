@@ -33,10 +33,10 @@ data class PeerDirectoryState(
 ) {
     fun avatarFor(uid: String?, username: String? = null): String? {
         if (!uid.isNullOrBlank()) {
-            avatarByUid[uid]?.takeIf { it.isNotBlank() }?.let { return it }
+            return avatarByUid[uid]?.takeIf { it.isNotBlank() }
         }
         if (!username.isNullOrBlank()) {
-            avatarByUsername[normalizeUsername(username)]?.takeIf { it.isNotBlank() }?.let { return it }
+            return avatarByUsername[normalizeUsername(username)]?.takeIf { it.isNotBlank() }
         }
         return null
     }
