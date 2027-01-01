@@ -301,7 +301,7 @@ class RysalScreenshotTest {
                         sessions = emptyList(),
                         activeReleases = emptyList(),
                         currentVersionCode = 2L,
-                        onUpdateProfile = { _, _, _, _, onComplete -> onComplete(true) },
+                        onUpdateProfile = { _, _, _ -> },
                         onUpdatePrivacy = { _, _, _ -> },
                         onChangeTheme = {},
                         onChangeLanguage = {},
