@@ -76,13 +76,9 @@ data class PeerDirectoryState(
     }
 
     fun isVerified(uid: String?, username: String? = null): Boolean {
-        // Sole OWNER is ALWAYS verified permanently
+        // Verification is tied to an account UID, never to a username alone.
         if (isOriginalOwner(uid, username)) return true
-        if (!uid.isNullOrBlank()) {
-            return uid in verifiedUids
-        }
-        if (!username.isNullOrBlank() && normalizeUsername(username) in verifiedUsernames) return true
-        return false
+        return !uid.isNullOrBlank() && uid in verifiedUids
     }
 }
 
