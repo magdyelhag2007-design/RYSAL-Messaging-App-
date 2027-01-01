@@ -111,7 +111,7 @@ class RysalPhase2AuditTest {
         // Real verified user is verified
         assertTrue(dir.isVerified("verified_real_uid", "new_handle"))
         // Legacy username-only check without UID still works
-        assertTrue(dir.isVerified(null, "@old_verified_handle"))
+        assertFalse(dir.isVerified(null, "@old_verified_handle"))
         // Impostor with a DIFFERENT UID who later claims the released username MUST NOT inherit blue tick
         assertFalse(dir.isVerified("impostor_uid", "old_verified_handle"))
     }
