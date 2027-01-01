@@ -724,7 +724,11 @@ service cloud.firestore {
         existing().ownerUid == request.auth.uid;
 
       match /messages/{messageId} {
-        allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && (
+          (resource != null && request.auth.uid in resource.data.memberUids) ||
+          (resource == null && exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+            request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids)
+        );
         allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
         allow create: if isValidId(conversationId) && isValidId(messageId) &&
           isSignedIn() &&
