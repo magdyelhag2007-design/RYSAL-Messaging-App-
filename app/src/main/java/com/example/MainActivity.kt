@@ -900,8 +900,8 @@ private fun AuthenticatedRysalApp(
                                                                         onOpenOwnerPanel = { if (isVerifiedOwner) showOwnerPanel = true },
                                                                         onSignOut = doSignOut,
                                                                         contacts = contacts,
-                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist ->
-                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, st, stAllow, msgP, grpP, showHist)
+                                                                        onUpdateAdvancedPrivacy = { ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist ->
+                                                                            vm.updateAdvancedPrivacy(ls, lsAllow, ph, phAllow, st, stAllow, msgP, grpP, showHist)
                                                                         },
                                                                         onRevokeSingleSession = { sid -> vm.revokeSingleSession(sid) },
                                                                         onToggleNotificationCategory = { cat, en ->
